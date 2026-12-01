@@ -72,6 +72,12 @@ try:
 except ImportError:  # an older core: no least water to warn of
     _core_find_hlt = _core_least_water = None
 
+try:
+    # Whether CraftBeerPi warns about liquid levels (WATER_LEVEL_WARNINGS, 4.7.7.post96): No says none.
+    from cbpi.api.level_warnings import on as _core_level_warnings_on
+except ImportError:  # an older core: no such setting, so the warnings are said
+    _core_level_warnings_on = None
+
 
 def _figure(x, places):
     """x to `places` places, halves up, as CraftBeerPi's web UI shows it."""
@@ -1319,7 +1325,9 @@ class BrewStart(CBPiStep):
         once, as a warning, in the strike water box's words ("Less than the 19.5 gal of mash water.", "Leaves 0.5 gal
         in the HLT, under its 3.0 gal minimum."). The least is core's own (cbpi.strike.vessels.least_water), so the box
         and this action warn of the same water. A warning, never a refusal: the figure is typed, and nothing switches
-        on it."""
+        on it. Nothing is said while CraftBeerPi's liquid level warnings are off (WATER_LEVEL_WARNINGS No)."""
+        if _core_level_warnings_on is not None and not _core_level_warnings_on(self.cbpi):
+            return
         water = self._water(new)
         if water is None:
             return

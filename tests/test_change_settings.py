@@ -19,7 +19,8 @@ as the step reaches into it, these check that:
 - the live step is changed in place, never rebuilt or swapped: no new BrewStart is built, the
   profile keeps the same step and settings, Stop through the profile still reaches it and switches the HLT off, the
   run's own state stays, and nothing a reset cleared comes back;
-- the water is never less than the recipe's strike water, with the strike water box's minimum and words;
+- the water is never less than the recipe's strike water, with the strike water box's minimum and words; with
+  CraftBeerPi's WATER_LEVEL_WARNINGS No (core 4.7.7.post96 on), the water is taken and nothing is said;
 - every refusal changes nothing, tells every screen why as an info, says what to do instead, in English and German;
 - the strike water helper looks again at once;
 - the same brewing-clock times give the same results at 1x and 60x, on a simulation's clock weeks from the PC's.
@@ -494,6 +495,26 @@ def test_the_warning_in_german(monkeypatch):
     server.notes.clear()
     change(step, Volume=5)
     assert warned(server) == [f"Weniger als die 5.3{NB}gal Einmaischwasser."]
+
+
+def level_warnings(server, value):
+    """CraftBeerPi's WATER_LEVEL_WARNINGS set to `value`, on this °F brewery."""
+    settings = {"TEMP_UNIT": "F", "WATER_LEVEL_WARNINGS": value}
+    server.config = types.SimpleNamespace(get=lambda k, default=None: settings.get(k, default))
+
+
+def test_with_the_level_warnings_off_the_water_is_taken_and_nothing_is_said(monkeypatch):
+    server, step, _ = waiting(monkeypatch, strike_l=STRIKE_L)
+    hlt_on_hardware(server, min_water=4)
+    level_warnings(server, "No")
+    change(step, Volume=9)
+    assert (step.props["Volume"], warned(server)) == (9.0, []), "under the least: taken, nothing said"
+    change(step, Volume=5)
+    assert (step.props["Volume"], warned(server)) == (5.0, []), "under the mash water: taken, nothing said"
+    assert server.strike.looks, "the strike water helper is still told of the change"
+    level_warnings(server, "Yes")
+    change(step, Volume=9)
+    assert warned(server) == [f"Leaves 3.8{NB}gal in the HLT, under its 4.0{NB}gal minimum."], "Yes says it again"
 
 
 # ----------------------------------------------------------- refused
