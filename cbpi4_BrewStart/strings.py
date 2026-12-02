@@ -96,6 +96,10 @@ MESSAGES = {
             "20 gal / 75 L. Crush it and stir it in; it clears chlorine and "
             "chloramine within minutes, in cold water or hot."
         ),
+        "notify_campden_jug": (
+            "Then draw {volume} into a jug and leave it by the HLT: it cools "
+            "the HLT after the strike."
+        ),
         "notify_campden_no_volume": (
             "The Campden reminder is on, but the water volume is blank - fill "
             "it in to get the dose."
@@ -390,6 +394,10 @@ MESSAGES = {
             "Campden: {tablets} Tablette(n) für {volume} Brauwasser - 1 pro "
             "75 L / 20 gal. Zerdrücken und einrühren; sie neutralisiert Chlor "
             "und Chloramin in wenigen Minuten, in kaltem wie in heißem Wasser."
+        ),
+        "notify_campden_jug": (
+            "Dann {volume} davon in einen Krug füllen und neben den HLT "
+            "stellen: er kühlt den HLT, sobald das Einmaischwasser umgefüllt ist."
         ),
         "notify_campden_no_volume": (
             "Die Campden-Erinnerung ist an, aber die Wassermenge ist leer - "

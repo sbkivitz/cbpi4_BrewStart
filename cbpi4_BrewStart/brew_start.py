@@ -1012,9 +1012,26 @@ class BrewStart(CBPiStep):
             self.name,
             t("notify_campden", language,
               tablets=format_tablets(campden_tablets(water_l)),
-              volume=volume_label(volume, volume_unit, unit)),
+              volume=volume_label(volume, volume_unit, unit)) + self._jug_words(language),
             NotificationType.INFO,
         )
+
+    def _jug_words(self, language):
+        """After the Campden dose, the jug of this water to draw and leave by the HLT, as CraftBeerPi's strike water
+        helper works it out now (StrikeController.jug, core 4.7.7.post100): " Then draw 1.1 gal into a jug and leave
+        it by the HLT: it cools the HLT after the strike." Nothing without one, or on an older core."""
+        find = getattr(getattr(self.cbpi, "strike", None), "jug", None)
+        if not callable(find):
+            return ""
+        try:
+            jug = find()
+            value = float(jug["value"]) if isinstance(jug, dict) and jug.get("value") is not None else None
+        except Exception as e:  # noqa: BLE001 - the dose is said without it
+            logger.warning("BrewStart: no jug from the strike water helper: %s", e)
+            return ""
+        if value is None or not value > 0:
+            return ""
+        return " " + t("notify_campden_jug", language, volume="{:.1f} {}".format(value, jug.get("unit") or ""))
 
     def campden_dose(self):
         """The Campden tablets for the water volume, rounded up to a quarter

@@ -391,6 +391,43 @@ def test_not_started_the_settings_are_saved_for_start(monkeypatch):
     assert step.plan.target_temp == 165.0 and step.plan.water_temp == 70.0
 
 
+CAMPDEN_20 = ("Campden: 1 tablet(s) for 20 gal of brewing water - 1 per 20 gal / 75 L. Crush it and stir it in; it "
+              "clears chlorine and chloramine within minutes, in cold water or hot.")
+
+
+@pytest.mark.parametrize("jug, after", [
+    ({"value": 1.1, "unit": "gal"}, " Then draw 1.1 gal into a jug and leave it by the HLT: it cools the HLT after "
+                                    "the strike."),
+    ({"value": 1.0, "unit": "gal"}, " Then draw 1.0 gal into a jug and leave it by the HLT: it cools the HLT after "
+                                    "the strike."),
+    (None, ""),
+    (RuntimeError("no look"), ""),
+], ids=["jug", "whole-gallon", "no-jug", "helper-failed"])
+def test_the_campden_reminder_says_the_jug_the_strike_water_helper_works_out_now(monkeypatch, jug, after):
+    Wall(NIGHT).install(monkeypatch)
+    server, step = make(props=dict(READY_BY, Campden_Reminder="Yes"))
+    with_parts(server, step)
+    server.step.profile[0].status = StepState.INITIAL
+
+    def found():
+        if isinstance(jug, Exception):
+            raise jug
+        return jug
+    server.strike.jug = found
+    change(step, Volume=20)
+    assert said(server) == [CAMPDEN_20 + after]
+
+
+def test_the_campden_reminder_says_nothing_of_a_jug_on_a_core_without_one(monkeypatch):
+    Wall(NIGHT).install(monkeypatch)
+    server, step = make(props=dict(READY_BY, Campden_Reminder="Yes"))
+    with_parts(server, step)
+    server.step.profile[0].status = StepState.INITIAL
+    assert not hasattr(server.strike, "jug")
+    change(step, Volume=20)
+    assert said(server) == [CAMPDEN_20]
+
+
 def test_stopped_after_it_asked_a_new_vessel_takes_the_question_down(monkeypatch):
     server, step, wall = held(monkeypatch)
     step.running = False
