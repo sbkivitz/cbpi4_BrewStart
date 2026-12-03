@@ -7,7 +7,9 @@ A CraftBeerPi 4 plugin with two parts:
 
 Put first in a mash profile, **`BrewStart` heats the strike water and holds it. It never moves on by itself: only your NEXT, once you have moved the strike water to the mash tun and connected the hoses and pumps, starts the next step.** With **Start at** the heating begins at the time you set; with **Ready by** it begins as early as it needs to for the water to be hot by then. Either way BrewStart switches nothing but the HLT's AUTO and target. While it heats the strike water, the HLT pump runs with the heat when CraftBeerPi's `HLT_PUMP_WITH_HEAT` setting is Yes: with this fork's CraftBeerPi (4.7.7.post94 or later) that is the one heat that runs a pump with nobody pressing anything, as nobody may be there. The mash tun's wort pump stays off; the next step asks for it.
 
-With this fork's CraftBeerPi (4.7.7.post95 or later) and a recipe imported from BeerSmith, the water's temperature, Ready_Temp, is BeerSmith's strike temperature: 157.7 °F for a recipe whose brew sheet says "Add 78.04 qt of water at 157.7 F". The recipe's MashIn then heats the moved water to a little less (155.7 °F) before it asks for the malt, because BeerSmith's figure already pays for warming the cold mash tun. See [The strike temperature](#the-strike-temperature).
+With this fork's CraftBeerPi (4.7.7.post95 or later) and a recipe imported from BeerSmith, the water's temperature, Ready_Temp, is the recipe's strike temperature: 157.7 °F for a recipe whose brew sheet says "Add 78.04 qt of water at 157.7 F". The recipe's MashIn then heats the moved water to a little less (155.8 °F) before it asks for the malt, because the recipe's figure already pays for warming the cold mash tun. See [The strike temperature](#the-strike-temperature).
+
+On a HERMS, this fork's CraftBeerPi (4.7.7.post101 or later) puts a BrewStart named **Heat strike water** first in every recipe: every import, a LOAD of a recipe without one, and the Recipe Book's recipes once (its `AddStrikeWaterStep` setting, Yes by default). It heats the HLT, its water the recipe's strike and sparge water plus what the HLT keeps over its element and coil, to the recipe's strike, with its time left blank for you to set on Brew Day.
 
 ## Installation
 
@@ -31,7 +33,7 @@ Not with `-e`: CraftBeerPi finds plugins with `pkgutil`, which does not see edit
 ## Use
 
 1. Open the recipe or the **Mash Profile**.
-2. Add a step of type **`BrewStart`** as the **first step**.
+2. Add a step of type **`BrewStart`** as the **first step**. On a HERMS with this fork's CraftBeerPi (4.7.7.post101 or later) an imported recipe has one already, Heat strike water: set its time.
 3. Fill in its settings. The form shows only the ones that apply: StartDate only for a Date, the heating settings only for Ready by.
 
 | Setting | What it does |
@@ -40,7 +42,7 @@ Not with `-e`: CraftBeerPi finds plugins with `pkgutil`, which does not see edit
 | **StartDate** | With `Date` only: the day, picked with the browser's date picker. |
 | **StartTime** | Picked with the browser's time picker. With `Start at`, when the heating begins; with `Ready by`, when the water must be hot. |
 | **Timing** | `Start at`: the HLT heats from StartTime. `Ready by`: the water reaches Ready_Temp by StartTime; the step works out when heating has to start. Either way the water is held hot until you press Next. Blank is `Ready by`. |
-| **Campden_Reminder** | `Yes`: when you save the step, a notification gives the Campden dose for Volume - 1 tablet per 20 gal / 75 L, rounded up to a quarter tablet - and, where CraftBeerPi (4.7.7.post100) works out a jug, the jug of that water to draw and leave by the HLT: "Then draw 1.1 gal into a jug and leave it by the HLT: it cools the HLT after the strike." |
+| **Campden_Reminder** | `Yes`: when you save the step, a notification gives the Campden dose for Volume - 1 tablet per 20 gal / 75 L, rounded up to a quarter tablet - and, where CraftBeerPi (4.7.7.post100) works out a jug, the jug of that water to draw and leave by the HLT: "Then draw 1.1 gal into a jug and leave it by the HLT: it cools the HLT after the strike." The jug never takes the HLT under the water that covers its element and coil (4.7.7.post102). |
 | **NotifyBefore** | A heads-up notification this many minutes before the start - with Ready by, before heating starts. Blank: 15. `0`: none. |
 | **AutoNext** | Not asked for, and not read when an older form saved it: nothing moves BrewStart on but Next. |
 
@@ -82,7 +84,7 @@ POST /step2/action/<step id>
 * A setting left out stays as it is, and one sent as it is saved is no change, so a whole form may be sent. Blank (`""` or `null`) clears a setting, read as the form reads a blank: Timing Ready by, Day Today, the grain from the boil kettle's probe, a heads-up of 15 minutes. AutoNext, which BrewStart no longer has, is let through and not read.
 * Waiting, it plans again at once, as `change_time` does: the moment it planned stands unless the day or the time changed, which count from the change. More water, a hotter target, a smaller element or another vessel moves the heating start; too little time left starts the heating now.
 * Heating or holding, a new temperature moves the vessel's target at once; another vessel moves the heating - the old vessel's AUTO off first, then the new one's target and AUTO on; holding, either takes the question down and asks again once the water is there. A new time only moves the ready time. The water, its unit and the element change the estimate the notification gives. A new Timing only says whether there is a ready time to be late for: Start at and Ready by alike, the heating carries on, and only Next moves on.
-* Water less than the recipe's strike water, or that leaves the HLT less than the least water that covers its element and coil once the strike water has gone, is taken, and every screen is told once, as a warning in Brew Day's words: "Less than the 19.5 gal of mash water." or "Leaves 0.5 gal in the HLT, under its 3.0 gal minimum." The least water is the HLT's own on CraftBeerPi's Hardware page, else 15 % of its capacity there, else 3 gal (11.4 L), as CraftBeerPi counts it (4.7.7.post77 or later; an older CraftBeerPi has no least water to warn of). With CraftBeerPi's liquid level warnings off (its setting WATER_LEVEL_WARNINGS No, 4.7.7.post96 or later), the water is taken and nothing is said. The card looks at BrewStart's settings again the moment they change.
+* Water less than the recipe's strike water, or that leaves the HLT less than the least water that covers its element and coil once the strike water has gone, is taken, and every screen is told once, as a warning in Brew Day's words: "Less than the 19.5 gal of mash water." or "Leaves 0.5 gal in the HLT, under its 3.0 gal minimum." The least water is the HLT's own on CraftBeerPi's Hardware page, else 15 % of its capacity there, else 3 gal (11.4 L), as CraftBeerPi counts it (4.7.7.post77 or later; an older CraftBeerPi has no least water to warn of). With CraftBeerPi's liquid level warnings off (its setting WATER_LEVEL_WARNINGS No, 4.7.7.post96 or later), the water is taken and nothing is said. CraftBeerPi's strike water helper looks at BrewStart's settings again the moment they change.
 * Not started, or stopped (STOP): the settings are saved, and START plans from them. Nothing runs or heats while it is stopped; one stopped while heating goes back to heating at START, on the new vessel at the new temperature.
 * It always changes the step itself, in place, and never builds a new one: STOP always reaches the step that runs, and what the run has done - the moment it planned, the heating, the question asked - stays as it was.
 * Refused, with nothing changed, the reason in words that say what to do instead, in an info notification and the call's 400 (`{"error": "action refused", "detail": ...}`): a setting it hasn't got, a choice it doesn't offer, a number that isn't one, water at or above boiling, a vessel that isn't there, Ready by without what it needs, a time that can't be read or has passed, a new time once a Start at's time has come, a vessel whose AUTO won't go on (the old one heats on), and a step that has finished.
@@ -107,8 +109,8 @@ With `Timing = Ready by`, StartTime is when the water must be at `Ready_Temp`. T
 | Setting | What it does |
 |---------|--------------|
 | **Heat_Kettle** | The kettle with the element - the HLT, holding all the strike and sparge water. Its sensor gives the water's starting temperature, and BrewStart switches its AUTO on to heat it (1.3.0.post1). |
-| **Ready_Temp** | The temperature the water must reach by StartTime: the strike temperature. With a recipe from BeerSmith, BeerSmith's (see [The strike temperature](#the-strike-temperature)). |
-| **Volume** | All the water in Heat_Kettle, strike and sparge together, and what the HLT keeps over its element and coil. Brew Day shows it on BrewStart's row. |
+| **Ready_Temp** | The temperature the water must reach by StartTime: the strike temperature, the recipe's (see [The strike temperature](#the-strike-temperature)). |
+| **Volume** | All the water in Heat_Kettle, strike and sparge together, and what the HLT keeps over its element and coil. The jug is part of it: it is drawn from this water. Brew Day shows it on BrewStart's row, "HLT 17.7 gal". |
 | **Volume_Unit** | `gal` or `L`. Blank: gal with °F, L with °C. |
 | **Grain_Temp** | The grain's temperature, if it spends the night somewhere other than with the boil kettle, in the brewery's unit. Blank: the boil kettle's probe. BrewStart doesn't use it itself, and with this fork's CraftBeerPi (4.7.7.post97 or later) nothing else does: its check of the strike takes the grain at the boil kettle's probe, always. Nothing asks where the grain spent the night. |
 | **Heater_Watts** | The element's power in watts - volts × amps, measured if you can. |
@@ -141,8 +143,8 @@ At the heating start BrewStart heats Heat_Kettle itself: it sets the kettle's ta
 ### Typical profile
 
 ```
-BrewStart (Ready by 07:00, 157.7 °F, BeerSmith's strike: heats the HLT, holds it, asks for the strike water)
-  → MashIn on the mash tun (tops the moved water up to 155.7 °F, then asks for the malt)
+Heat strike water, a BrewStart (Ready by 07:00, 157.7 °F, the recipe's strike: heats the HLT, holds it, asks for the strike water)
+  → MashIn on the mash tun (tops the moved water up to 155.8 °F, then asks for the malt)
   → mash steps
   → ...
 ```
@@ -153,11 +155,11 @@ Set everything up in the evening, start the brew, and the strike water is hot at
 
 With this fork's CraftBeerPi (4.7.7.post95 or later), Ready_Temp is the strike temperature, the recipe's: Brew Day shows it on BrewStart's row, and it is changed with the other settings on Brew Steps.
 
-* **The recipe's, for a recipe imported from BeerSmith.** **ADD BREWSTART**, on Brew Day and in the recipe editor, fills Ready_Temp with BeerSmith's strike temperature. Importing the recipe again with **UPDATE** moves a Ready_Temp that still holds the old strike to the new one, and leaves any other figure alone.
+* **The recipe's, for a recipe imported from BeerSmith.** Heat strike water takes it on import, as does a BrewStart added with **ADD BREWSTART** on Brew Day or **+ Heat strike water** in the recipe editor. Importing the recipe again with **UPDATE** moves a Ready_Temp that still holds the old strike to the new one, and leaves any other figure alone.
 * **Adjusted for the grain:** where the grain at the boil kettle's probe would land the mash more than 0.5 °F over the rest, or 2 °F under it, Brew Day offers **ADJUST STRIKE TO** under BrewStart's row before the water moves (4.7.7.post99 or later); its row then says "adjusted".
-* **The first rest's, for a recipe without BeerSmith's figures.**
+* **The first rest's, for a recipe whose file has no strike.**
 
-BrewStart heats to Ready_Temp exactly. The recipe's MashIn on the mash tun then heats the moved water to a little less before it asks for the malt (155.7 °F for a 157.7 °F strike), worked out from BeerSmith's own figures, because BeerSmith's strike already pays for warming the cold mash tun and the HERMS warms it again. A strike set after the water has moved changes only MashIn's figure.
+BrewStart heats to Ready_Temp exactly. The recipe's MashIn on the mash tun then heats the moved water to a little less before it asks for the malt (155.8 °F for a 157.7 °F strike), worked out from the recipe's own figures, because its strike already pays for warming the cold mash tun and the HERMS warms it again. A strike set after the water has moved changes only MashIn's figure.
 
 ### Language
 
