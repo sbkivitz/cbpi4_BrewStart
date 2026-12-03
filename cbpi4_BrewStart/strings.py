@@ -96,10 +96,6 @@ MESSAGES = {
             "20 gal / 75 L. Crush it and stir it in; it clears chlorine and "
             "chloramine within minutes, in cold water or hot."
         ),
-        "notify_campden_jug": (
-            "Then draw {volume} into a jug and leave it by the HLT: it cools "
-            "the HLT after the strike."
-        ),
         "notify_campden_no_volume": (
             "The Campden reminder is on, but the water volume is blank - fill "
             "it in to get the dose."
@@ -289,7 +285,7 @@ MESSAGES = {
             "water. Its probe gives the starting temperature, and BrewStart "
             "switches its AUTO on to heat it."
         ),
-        "prop_ready_temp": "How hot the water must be by the time.",
+        "prop_ready_temp": "The strike: how hot the water must be by the time, or a little under where CraftBeerPi says so.",
         "prop_volume": "All the water in the kettle. Also sets the Campden dose.",
         "prop_volume_unit": "Blank: gallons with °F, litres with °C.",
         "prop_grain_temp": (
@@ -394,10 +390,6 @@ MESSAGES = {
             "Campden: {tablets} Tablette(n) für {volume} Brauwasser - 1 pro "
             "75 L / 20 gal. Zerdrücken und einrühren; sie neutralisiert Chlor "
             "und Chloramin in wenigen Minuten, in kaltem wie in heißem Wasser."
-        ),
-        "notify_campden_jug": (
-            "Dann {volume} davon in einen Krug füllen und neben den HLT "
-            "stellen: er kühlt den HLT, sobald das Einmaischwasser umgefüllt ist."
         ),
         "notify_campden_no_volume": (
             "Die Campden-Erinnerung ist an, aber die Wassermenge ist leer - "
@@ -593,7 +585,7 @@ MESSAGES = {
             "Nachgusswasser. Sein Fühler gibt die Starttemperatur, und "
             "BrewStart schaltet sein AUTO zum Heizen ein."
         ),
-        "prop_ready_temp": "Wie heiß das Wasser zur Uhrzeit sein muss.",
+        "prop_ready_temp": "Die Einmaischtemperatur: wie heiß das Wasser zur Uhrzeit sein muss, oder etwas darunter, wo CraftBeerPi es sagt.",
         "prop_volume": (
             "Das ganze Wasser im Kessel. Bestimmt auch die Campden-Dosis."
         ),

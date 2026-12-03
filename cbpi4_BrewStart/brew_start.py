@@ -427,7 +427,7 @@ class BrewStart(CBPiStep):
         self.late_said = True  # it has passed, and the brewer knows
         await self._start_heating(t("notify_heat_now", self.language,
                                     kettle=self._kettle_name(),
-                                    target=format_temp(self._ready_temp() or 0, self._unit())))
+                                    target=format_temp(self._heat_to() or 0, self._unit())))
 
     def _is_current(self):
         """This instance is the running step's, as the core's MashInStep checks."""
@@ -521,7 +521,7 @@ class BrewStart(CBPiStep):
     def _scheduled_message(self):
         if self.plan is None:
             return t("notify_start_at_scheduled", self.language, start=self._at(self.target_start),
-                     kettle=self._kettle_name(), target=format_temp(self._ready_temp() or 0, self._unit()))
+                     kettle=self._kettle_name(), target=format_temp(self._heat_to() or 0, self._unit()))
         unit = self._unit()
         key = ("notify_ready_scheduled_strike" if self.plan.strike_minutes > 0
                else "notify_ready_scheduled")
@@ -563,7 +563,7 @@ class BrewStart(CBPiStep):
             return t("notify_ready_reached", self.language,
                      ready=self._at(self.ready_at))
         return t("notify_start_at_reached", self.language, kettle=self._kettle_name(),
-                 target=format_temp(self._ready_temp() or 0, self._unit()))
+                 target=format_temp(self._heat_to() or 0, self._unit()))
 
     def _offer_next(self, message, kind=NotificationType.INFO, wrap=True):
         self.cbpi.notify(
@@ -686,6 +686,37 @@ class BrewStart(CBPiStep):
         except (TypeError, ValueError):
             return None
 
+    def _heat_to(self):
+        """What the water is heated to: Ready_Temp, the strike, less CraftBeerPi's cut where this step is the strike
+        water step it cuts (StrikeController.cut, core 4.7.7.post104). The water left in the HLT after the move is
+        still at what it was heated to, and a HERMS can't cool, so heated a little under the strike it brings the mash
+        up to its rest rather than past it. Ready_Temp itself stays the strike, as USE, BACK TO and ADJUST STRIKE TO
+        set it. Ready_Temp on a core without a cut, with none for this brew, or for a step that isn't its. None
+        without a Ready_Temp."""
+        ready = self._ready_temp()
+        if ready is None:
+            return None
+        cut = self._cut()
+        return ready if cut is None else round(ready - cut, 1)
+
+    def _cut(self):
+        """How far under Ready_Temp CraftBeerPi has this step heat the water (its cut's value), or None."""
+        find = getattr(getattr(self.cbpi, "strike", None), "cut", None)
+        if not callable(find):
+            return None
+        try:
+            found = find()
+        except Exception as e:  # noqa: BLE001 - heated to Ready_Temp, as before
+            logger.warning("BrewStart: no cut from the strike water helper: %s", e)
+            return None
+        if not isinstance(found, dict) or found.get("step") != getattr(self, "id", None):
+            return None
+        try:
+            value = float(found.get("value"))
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) and value > 0 else None
+
     def _kettle_name(self):
         return getattr(self._kettle("Heat_Kettle"), "name", None) or "?"
 
@@ -738,8 +769,9 @@ class BrewStart(CBPiStep):
             logger.warning("BrewStart: could not switch %s's AUTO off - %s", kettle.name, exc)
 
     async def _start_heating(self, message=None, resumed=False):
-        """The time to heat: Heat_Kettle's target is Ready_Temp and its
-        AUTO on, and the step watches the water until it reads Ready_Temp.
+        """The time to heat: Heat_Kettle's target is what the water is heated to
+        (_heat_to: Ready_Temp less CraftBeerPi's cut) and its AUTO on, and the
+        step watches the water until it reads that.
         Remembered with the step (HEATING_PROP). `resumed`: back to the heating
         after Stop and Start or a restart, which says nothing new - and, once
         it had asked for the water to be moved (ASKED_PROP), back to holding
@@ -747,7 +779,7 @@ class BrewStart(CBPiStep):
         self.arrived = True  # the heating start has come: change_time changes the ready time only
         self.heating = True
         self.asked = bool(resumed and self.props.get(self.ASKED_PROP, False))
-        target = self._ready_temp()
+        target = self._heat_to()
         if not self.props.get(self.HEATING_PROP, False):
             self.props[self.HEATING_PROP] = True
             await self._save()
@@ -853,7 +885,7 @@ class BrewStart(CBPiStep):
     def _show_heating(self):
         """The status line, heating or holding. Never "Start ..." nor "heating
         from": Brew Day reads a waiting step's heating start from those."""
-        values = dict(target=format_temp(self._ready_temp() or 0, self._unit()),
+        values = dict(target=format_temp(self._heat_to() or 0, self._unit()),
                       ready=self._at(self.ready_at) if getattr(self, "ready_at", None) else "?")
         if getattr(self, "asked", False):
             self.summary = t("summary_water_ready", self.language, **values)
@@ -866,9 +898,10 @@ class BrewStart(CBPiStep):
 
     async def _heat_tick(self, now):
         """One look while heating or holding: the stall watch, the question once
-        the water reads Ready_Temp, and a word if the ready time comes first."""
+        the water reads what it is heated to (_heat_to), and a word if the ready
+        time comes first."""
         water = self._water_temp(self._kettle("Heat_Kettle"))
-        target = self._ready_temp()
+        target = self._heat_to()
         if not self.asked and target is not None:
             watch = getattr(self, "note_heat_progress", None)
             if callable(watch) and water is not None:
@@ -894,7 +927,7 @@ class BrewStart(CBPiStep):
         return water >= target
 
     async def _water_ready(self, water=None):
-        """The water reads Ready_Temp: held there, and the brewer asked to move it.
+        """The water reads what it is heated to: held there, and the brewer asked to move it.
         The first time for this brew, the reading goes in the record: its row's
         time is when the water was ready."""
         self.asked = True
@@ -918,7 +951,7 @@ class BrewStart(CBPiStep):
             kept = {"keep": True} if "keep" in inspect.signature(notify).parameters else {}
         except (TypeError, ValueError):
             kept = {}
-        target, to = self._ready_temp(), self._next_kettle_name()
+        target, to = self._heat_to(), self._next_kettle_name()
         words = (t("notify_water_ready_hot", self.language, to=to) if target is None else
                  t("notify_water_ready", self.language, to=to, target=format_temp(target, self._unit())))
         question = notify(
@@ -942,7 +975,8 @@ class BrewStart(CBPiStep):
 
         Ready_Temp takes it. Waiting, the heating start is worked out again from
         it within a minute, as from the water's temperature. Heating or holding,
-        Heat_Kettle's target moves at once, and a question already asked is taken
+        Heat_Kettle's target moves at once, to it less CraftBeerPi's cut for it
+        (_heat_to), and a question already asked is taken
         down from every page and asked again once the water reads the new
         temperature - at once if it's already there: the HLT can't cool it.
         True when a question was taken down, as MashInStep.change_target says.
@@ -951,7 +985,7 @@ class BrewStart(CBPiStep):
         self.props["Ready_Temp"] = temp
         if not getattr(self, "heating", False):
             return False
-        await self._heat(temp)
+        await self._heat(self._heat_to())
         reset = getattr(self, "reset_heat_watch", None)
         if callable(reset):
             reset()
@@ -1012,26 +1046,9 @@ class BrewStart(CBPiStep):
             self.name,
             t("notify_campden", language,
               tablets=format_tablets(campden_tablets(water_l)),
-              volume=volume_label(volume, volume_unit, unit)) + self._jug_words(language),
+              volume=volume_label(volume, volume_unit, unit)),
             NotificationType.INFO,
         )
-
-    def _jug_words(self, language):
-        """After the Campden dose, the jug of this water to draw and leave by the HLT, as CraftBeerPi's strike water
-        helper works it out now (StrikeController.jug, core 4.7.7.post100): " Then draw 1.1 gal into a jug and leave
-        it by the HLT: it cools the HLT after the strike." Nothing without one, or on an older core."""
-        find = getattr(getattr(self.cbpi, "strike", None), "jug", None)
-        if not callable(find):
-            return ""
-        try:
-            jug = find()
-            value = float(jug["value"]) if isinstance(jug, dict) and jug.get("value") is not None else None
-        except Exception as e:  # noqa: BLE001 - the dose is said without it
-            logger.warning("BrewStart: no jug from the strike water helper: %s", e)
-            return ""
-        if value is None or not value > 0:
-            return ""
-        return " " + t("notify_campden_jug", language, volume="{:.1f} {}".format(value, jug.get("unit") or ""))
 
     def campden_dose(self):
         """The Campden tablets for the water volume, rounded up to a quarter
@@ -1146,7 +1163,7 @@ class BrewStart(CBPiStep):
         logger.info("BrewStart: time changed to %s, was %s; heating carries on",
                     self._at(requested), self._at(was) if was else "?")
         values = dict(was=self._at(was) if was else "?", ready=self._at(requested), kettle=self._kettle_name(),
-                      target=format_temp(self._ready_temp() or 0, self._unit()))
+                      target=format_temp(self._heat_to() or 0, self._unit()))
         self.cbpi.notify(self.name, t("notify_ready_time_changed" if self.ready_by else "notify_start_time_changed",
                                       self.language, **values), NotificationType.INFO)
         self._show_heating()
@@ -1526,7 +1543,7 @@ class BrewStart(CBPiStep):
             raise _Refusal(t("settings_cannot_move", language, new=self._kettle_name(),
                              old=getattr(old_kettle, "name", None) or "?"))
         if not moved and "Ready_Temp" in new:
-            await self._heat(self._ready_temp())
+            await self._heat(self._heat_to())
         if moved or "Ready_Temp" in new:
             reset = getattr(self, "reset_heat_watch", None)
             if callable(reset):
@@ -1550,7 +1567,7 @@ class BrewStart(CBPiStep):
 
         unit = self._unit()
         values = dict(ready=self._at(self.ready_at) if getattr(self, "ready_at", None) else "?",
-                      kettle=self._kettle_name(), target=format_temp(self._ready_temp() or 0, unit))
+                      kettle=self._kettle_name(), target=format_temp(self._heat_to() or 0, unit))
         if set(new) <= set(WHEN_SETTINGS):
             words = t("notify_ready_time_changed" if self.ready_by else "notify_start_time_changed", language,
                       was=self._at(was) if was else "?", **values)
@@ -1585,11 +1602,11 @@ class BrewStart(CBPiStep):
             return None
 
     async def _move_heating(self, old, before):
-        """The heating from `old` to Heat_Kettle: old's AUTO off first, then Heat_Kettle's target Ready_Temp and its
+        """The heating from `old` to Heat_Kettle: old's AUTO off first, then Heat_Kettle's target (_heat_to) and its
         AUTO on. False when Heat_Kettle's AUTO won't go on: it is switched off again, and `old` heats again at the
         temperature it had."""
         await self._kettle_off(old)
-        if await self._heat(self._ready_temp(), tell=False):
+        if await self._heat(self._heat_to(), tell=False):
             return True
         await self._kettle_off(self._kettle("Heat_Kettle"))
         if old is not None:
@@ -1633,7 +1650,7 @@ class BrewStart(CBPiStep):
             if self.ready_by:
                 if not self.props.get("Heat_Kettle", None):
                     raise ValueError(t("err_ready_kettle", self.language))
-                plan_ready_by(requested, self.props.get("Ready_Temp", None),
+                plan_ready_by(requested, self._heat_to(),
                               self.props.get("Heater_Watts", None),
                               self.get_config_value("TEMP_UNIT", "C"),
                               self.props.get("Volume", None), None,
@@ -1710,7 +1727,7 @@ class BrewStart(CBPiStep):
             raise ValueError(t("err_ready_kettle", self.language))
         return plan_ready_by(
             ready_at,
-            self.props.get("Ready_Temp", None),
+            self._heat_to(),
             self.props.get("Heater_Watts", None),
             self._unit(),
             self.props.get("Volume", None),

@@ -395,37 +395,45 @@ CAMPDEN_20 = ("Campden: 1 tablet(s) for 20 gal of brewing water - 1 per 20 gal /
               "clears chlorine and chloramine within minutes, in cold water or hot.")
 
 
-@pytest.mark.parametrize("jug, after", [
-    ({"value": 1.1, "unit": "gal"}, " Then draw 1.1 gal into a jug and leave it by the HLT: it cools the HLT after "
-                                    "the strike."),
-    ({"value": 1.0, "unit": "gal"}, " Then draw 1.0 gal into a jug and leave it by the HLT: it cools the HLT after "
-                                    "the strike."),
-    (None, ""),
-    (RuntimeError("no look"), ""),
-], ids=["jug", "whole-gallon", "no-jug", "helper-failed"])
-def test_the_campden_reminder_says_the_jug_the_strike_water_helper_works_out_now(monkeypatch, jug, after):
+def test_the_campden_reminder_is_the_dose_alone(monkeypatch):
     Wall(NIGHT).install(monkeypatch)
     server, step = make(props=dict(READY_BY, Campden_Reminder="Yes"))
     with_parts(server, step)
     server.step.profile[0].status = StepState.INITIAL
-
-    def found():
-        if isinstance(jug, Exception):
-            raise jug
-        return jug
-    server.strike.jug = found
-    change(step, Volume=20)
-    assert said(server) == [CAMPDEN_20 + after]
-
-
-def test_the_campden_reminder_says_nothing_of_a_jug_on_a_core_without_one(monkeypatch):
-    Wall(NIGHT).install(monkeypatch)
-    server, step = make(props=dict(READY_BY, Campden_Reminder="Yes"))
-    with_parts(server, step)
-    server.step.profile[0].status = StepState.INITIAL
-    assert not hasattr(server.strike, "jug")
+    server.strike.cut = lambda: {"step": step.id, "value": 3.6, "heat_to": 160.1}
     change(step, Volume=20)
     assert said(server) == [CAMPDEN_20]
+
+
+def test_the_water_is_heated_to_ready_temp_less_craftbeerpis_cut_for_this_step(monkeypatch):
+    server, step, wall = heating_with_parts(monkeypatch)
+    cut = {"step": step.id, "value": 3.6, "heat_to": 160.1}
+    server.strike.cut = lambda: cut
+    change(step, Ready_Temp=163.7)
+    assert step.props["Ready_Temp"] == 163.7 and server.kettle.auto("hlt") == (True, 160.1)
+    assert step.summary.startswith("Heating to 160.1")
+    server.water(160.1)
+    tick(step, wall, 5)
+    assert [n.message for n in server.questions()] == [
+        "Hot at 160.1 \u00b0F. Move it to the Mash Tun, connect the hoses, then NEXT."]
+    # USE on the strike water: Ready_Temp takes it, and the water is heated to it less its cut.
+    cut.update(value=4.7, heat_to=162.5)
+    asyncio.run(step.change_target(167.2))
+    assert step.props["Ready_Temp"] == 167.2 and server.kettle.auto("hlt") == (True, 162.5) and step.asked is False
+
+
+@pytest.mark.parametrize("cut", [{"step": "another", "value": 3.6, "heat_to": 160.1}, None, RuntimeError("no look")],
+                         ids=["another-steps", "none", "helper-failed"])
+def test_with_no_cut_for_this_step_the_water_is_heated_to_ready_temp(monkeypatch, cut):
+    server, step, _ = heating_with_parts(monkeypatch)
+
+    def found():
+        if isinstance(cut, Exception):
+            raise cut
+        return cut
+    server.strike.cut = found
+    change(step, Ready_Temp=163.7)
+    assert server.kettle.auto("hlt") == (True, 163.7)
 
 
 def test_stopped_after_it_asked_a_new_vessel_takes_the_question_down(monkeypatch):
