@@ -240,7 +240,7 @@ def test_saving_a_date_already_gone_says_so(monkeypatch):
 def test_saving_ready_by_without_what_it_needs_says_what(monkeypatch):
     for props, says in (
             (dict(HERMS, Heat_Kettle=""), "Ready by needs a Kettle"),
-            (dict(HERMS, Heater_Watts=""), "Ready by needs the Element power"),
+            (dict(HERMS, Heater_Watts=""), "Ready by needs the element's power in watts, more than 0. Give it in this step's Element power."),
             (dict(HERMS, Volume=0), "Ready by needs the Water volume"),
             ({"Mode": "Tomorrow", "StartTime": ""}, "The time is blank")):
         cbpi = saved(monkeypatch, props)

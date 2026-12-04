@@ -61,7 +61,7 @@ MESSAGES = {
         ),
         "err_ready_volume": "Ready by needs the Water volume (more than 0)",
         "err_ready_watts": (
-            "Ready by needs the Element power in watts (more than 0)"
+            "Ready by needs the element's power in watts, more than 0. Give it in this step's Element power."
         ),
         "summary_ready_waiting": (
             "Ready {ready} · heating from {start} · water {water} · "
@@ -355,7 +355,7 @@ MESSAGES = {
         ),
         "err_ready_volume": "Ready by braucht die Wassermenge (größer 0)",
         "err_ready_watts": (
-            "Ready by braucht die Heizleistung in Watt (größer 0)"
+            "Ready by braucht die Heizleistung in Watt, größer als 0. Gib sie in der Heizleistung dieses Steps an."
         ),
         "summary_ready_waiting": (
             "Fertig {ready} · Heizen ab {start} · Wasser {water} · "

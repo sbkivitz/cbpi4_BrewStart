@@ -272,13 +272,20 @@ def to_unit(celsius: float, temp_unit) -> float:
     return celsius * 9.0 / 5.0 + 32.0 if is_fahrenheit(temp_unit) else celsius
 
 
-def _positive(value, error_key: str, language: str) -> float:
+class NoWatts(ValueError):
+    """Ready by without the element's power in watts: it can't work out when to start heating. Its code, no_watts, goes
+    with what BrewStart says of it, so a screen can say it in its own words without reading BrewStart's, which are
+    translated."""
+    code = "no_watts"
+
+
+def _positive(value, error_key: str, language: str, error=ValueError) -> float:
     try:
         number = float(value)
     except (TypeError, ValueError):
-        raise ValueError(t(error_key, language)) from None
+        raise error(t(error_key, language)) from None
     if not math.isfinite(number) or number <= 0:
-        raise ValueError(t(error_key, language))
+        raise error(t(error_key, language))
     return number
 
 
@@ -303,7 +310,7 @@ def heat_up_minutes(volume, volume_unit, start_temp, target_temp, temp_unit, wat
     the water (vessel_j_k); 0 leaves it out.
     """
     water_l = litres(volume, volume_unit, temp_unit, language)
-    power = _positive(watts, "err_ready_watts", language)
+    power = _positive(watts, "err_ready_watts", language, NoWatts)
     share = efficiency_fraction(efficiency)
     per_degree = 5.0 / 9.0 if is_fahrenheit(temp_unit) else 1.0
     rise_c = (float(target_temp) - float(start_temp)) * per_degree

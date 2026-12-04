@@ -21,7 +21,7 @@ try:
                            efficiency_setting, format_countdown, format_percent,
                            format_start, format_tablets, format_temp,
                            is_fahrenheit, litres, plan_ready_by, resolve_start,
-                           vessel_j_k, volume_label)
+                           vessel_j_k, volume_label, NoWatts)
     from .strings import DEFAULT_LANGUAGE, normalise_language, t
 except ImportError:
     from cbpi4_BrewStart.schedule import (L_PER_GAL, LEGACY_DATE, MODE_DATE,
@@ -32,7 +32,7 @@ except ImportError:
                                           format_start, format_tablets,
                                           format_temp, is_fahrenheit, litres,
                                           plan_ready_by, resolve_start,
-                                          vessel_j_k, volume_label)
+                                          vessel_j_k, volume_label, NoWatts)
     from cbpi4_BrewStart.strings import DEFAULT_LANGUAGE, normalise_language, t
 
 logger = logging.getLogger(__name__)
@@ -396,6 +396,12 @@ class BrewStart(CBPiStep):
     #: Cleared by reset().
     HEATING_PROP = "_brewstart_heating"
     ASKED_PROP = "_brewstart_asked"
+
+    #: Kept with the step, underscored as PLANNED_PROP, while it runs and can't plan: "no_watts", Ready by without the
+    #: element's power. Brew Day reads it to ask for the power in its own words, with ALL SETTINGS, where BrewStart's
+    #: error offers no Next Step (which would move on with the water cold). Gone once a save plans the heating, and
+    #: cleared by reset().
+    PROBLEM_PROP = "_brewstart_problem"
 
     #: The kind of the "move the water" question, for StepController.keep_step_prompt:
     #: one at a time, taken down when the step stops or ends.
@@ -1023,10 +1029,21 @@ class BrewStart(CBPiStep):
         water is drawn. Called by this fork's server from 4.7.7.post15
         (CBPiStep.on_props_saved); an older one never calls it.
         """
-        problem = self._settings_problem(brewing_now())
+        problem, code = self._settings_check(brewing_now())
         if problem:
-            self.cbpi.notify(self.name, problem, NotificationType.WARNING)
+            self._notify(problem, NotificationType.WARNING, kind=code)
         self._say_campden()
+
+    def _notify(self, message, kind_of=NotificationType.INFO, action=None, kind=None):
+        """A notification under the step's name, with its code (kind) where it has one, so a screen can say it in its
+        own words: no_watts. A core without kind (before it had one) gets the words alone."""
+        args = (self.name, message, kind_of) + ((action,) if action else ())
+        if kind is None:
+            return self.cbpi.notify(*args)
+        try:
+            return self.cbpi.notify(*args, kind=kind)
+        except TypeError:
+            return self.cbpi.notify(*args)
 
     def _say_campden(self):
         """The Campden dose for all the water, when the reminder is on; or that the volume is blank."""
@@ -1435,11 +1452,38 @@ class BrewStart(CBPiStep):
                 raise _Refusal(t("settings_arrived", self.language, start=self._at(moment) if moment else "?"))
             await self._settings_kept(new)
             return
+        if getattr(self, "no_watts", False) and getattr(self, "target_start", None) is None:
+            # Waiting for the element's power: a save that gives it, or makes Ready by need none (Start at), plans the
+            # heating at once from the settings as saved; one that doesn't is saved, and it waits on.
+            if self._watts_given() or not self.ready_by:
+                await self._replan_waiting(new, True, now)
+            else:
+                await self._settings_kept(new)
+            return
         if getattr(self, "target_start", None) is None and not (when or "Timing" in new):
             # Waiting for Next Step or Heat now: only a new time plans again.
             await self._settings_kept(new)
             return
         await self._replan_waiting(new, when, now)
+
+    def _watts_given(self):
+        """Whether Heater_Watts is a power above 0, as Ready by needs it."""
+        try:
+            watts = float(self.props.get("Heater_Watts", None))
+        except (TypeError, ValueError):
+            return False
+        return math.isfinite(watts) and watts > 0
+
+    def _no_watts(self, waits):
+        """Whether the step waits for the element's power (no_watts, and PROBLEM_PROP kept with the step)."""
+        self.no_watts = waits
+        if waits:
+            self.props[self.PROBLEM_PROP] = NoWatts.code
+        elif self.PROBLEM_PROP in self.props:
+            try:
+                del self.props[self.PROBLEM_PROP]
+            except Exception:  # noqa: BLE001
+                self.props[self.PROBLEM_PROP] = ""
 
     async def _settings_saved(self, new):
         """Not started, or stopped: saved for START, and acted on as a saved form is. Stopped after it had begun
@@ -1494,6 +1538,7 @@ class BrewStart(CBPiStep):
         self.pre_notified = False
         self.waits_for_heat_now = False
         self.late_said = False
+        self._no_watts(False)
         self._planned_at = brewing_monotonic()
         key = self._settings_key(mode, start_time, start_date)
         await self._keep(key, requested)
@@ -1644,6 +1689,11 @@ class BrewStart(CBPiStep):
         The water's temperature is not read: at saving time the kettle may
         not even be filled. Only what the brewer chose is checked.
         """
+        return self._settings_check(now)[0]
+
+    def _settings_check(self, now):
+        """_settings_problem's words, or None, and the problem's code: "no_watts" for Ready by without the element's
+        power (NoWatts), else None."""
         mode, start_time, start_date, _ = self._read_props()
         try:
             requested = resolve_start(mode, start_time, start_date, now=now,
@@ -1664,11 +1714,11 @@ class BrewStart(CBPiStep):
                 if self._ready_temp() is None:
                     raise ValueError(t("err_heat_temp", self.language))
         except ValueError as exc:
-            return t("saved_problem", self.language, error=exc)
+            return t("saved_problem", self.language, error=exc), getattr(exc, "code", None)
         if requested <= now:
             key = "saved_passed_today" if mode == MODE_TODAY else "saved_passed"
-            return t(key, self.language, start=self._at(requested))
-        return None
+            return t(key, self.language, start=self._at(requested)), None
+        return None, None
 
     # ----------------------------------------------------------- planning
 
@@ -2013,6 +2063,7 @@ class BrewStart(CBPiStep):
         self.asked = False
         self.late_said = False
         self.waits_for_heat_now = False
+        self._no_watts(False)
         mode, start_time, start_date, notify_before = self._read_props()
         self.kettle = self._kettle("Heat_Kettle")
         self.notify_before_seconds = notify_before * 60
@@ -2045,6 +2096,15 @@ class BrewStart(CBPiStep):
             self.ready_at = None
             self.target_start = None
             self.summary = t("error_prefix", self.language, error=exc)
+            if isinstance(exc, NoWatts):
+                # Ready by without the element's power: it waits for the power, and a save that gives it plans the
+                # heating (_apply_settings). No Next Step, which would move on with the water cold; the error carries
+                # its code, and the step keeps it (PROBLEM_PROP), so Brew Day asks for the power in its own words.
+                self._no_watts(True)
+                await self.push_update()
+                self._notify(t("error_prefix", self.language, error=exc), NotificationType.ERROR,
+                             kind=NoWatts.code)
+                return
             await self.push_update()
             # Never starts by itself after a configuration error: one
             # notification, with the way on.
@@ -2113,7 +2173,8 @@ class BrewStart(CBPiStep):
     async def reset(self):
         self.summary = ""
         self._forget()
-        for key in (self.HEATING_PROP, self.ASKED_PROP):
+        self.no_watts = False
+        for key in (self.HEATING_PROP, self.ASKED_PROP, self.PROBLEM_PROP):
             try:
                 if key in self.props:
                     del self.props[key]
