@@ -326,7 +326,7 @@ def test_campden_reminder_comes_when_the_step_is_saved(monkeypatch):
     step = step_with(dict(HERMS, Campden_Reminder="Yes"), asked)
     asyncio.run(step.on_props_saved())
     reminders = asked.said("Campden")
-    assert len(reminders) == 1 and "1¼ tablet(s) for 23 gal of brewing water" in reminders[0], \
+    assert len(reminders) == 1 and reminders[0].endswith("Campden: 1¼ tablets for 23 gal"), \
         asked.notes
 
     asyncio.run(step.on_start())

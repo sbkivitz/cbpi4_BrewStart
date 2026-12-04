@@ -228,7 +228,7 @@ def test_waiting_too_little_time_for_more_water_starts_the_heating_now(monkeypat
 def test_waiting_the_campden_dose_for_new_water(monkeypatch):
     server, step, _ = waiting(monkeypatch, dict(READY_BY, Campden_Reminder="Yes"))
     change(step, Volume=25)
-    assert "Campden: 1¼ tablet(s) for 25 gal of brewing water" in said(server)[-1]
+    assert said(server)[-1] == "Campden: 1¼ tablets for 25 gal"
     change(step, Grain_Temp=68)
     assert not [m for m in said(server)[-1:] if m.startswith("Campden")], "a grain change gave the dose again"
     change(step, Grain_Temp="")
@@ -384,15 +384,13 @@ def test_not_started_the_settings_are_saved_for_start(monkeypatch):
     server.step.profile[0].status = StepState.INITIAL
     change(step, Volume=20, Ready_Temp=165, Heat_Kettle="bk")
     assert (step.props["Volume"], step.props["Ready_Temp"], step.props["Heat_Kettle"]) == (20.0, 165.0, "bk")
-    assert said(server) == ["Campden: 1 tablet(s) for 20 gal of brewing water - 1 per 20 gal / 75 L. Crush it and "
-                            "stir it in; it clears chlorine and chloramine within minutes, in cold water or hot."]
+    assert said(server) == ["Campden: 1 tablet for 20 gal"]
     assert server.kettle.calls == [] and server.strike.looks
     asyncio.run(step.on_start())
     assert step.plan.target_temp == 165.0 and step.plan.water_temp == 70.0
 
 
-CAMPDEN_20 = ("Campden: 1 tablet(s) for 20 gal of brewing water - 1 per 20 gal / 75 L. Crush it and stir it in; it "
-              "clears chlorine and chloramine within minutes, in cold water or hot.")
+CAMPDEN_20 = "Campden: 1 tablet for 20 gal"
 
 
 def test_the_campden_reminder_is_the_dose_alone(monkeypatch):
@@ -403,6 +401,15 @@ def test_the_campden_reminder_is_the_dose_alone(monkeypatch):
     server.strike.cut = lambda: {"step": step.id, "value": 3.6, "heat_to": 160.1}
     change(step, Volume=20)
     assert said(server) == [CAMPDEN_20]
+    # Under a tablet it is one tablet's share, over one tablets; the German too.
+    change(step, Volume=15)
+    assert said(server)[-1] == "Campden: ¾ tablet for 15 gal"
+    change(step, Volume=17.7)
+    assert said(server)[-1] == "Campden: 1 tablet for 17.7 gal"
+    change(step, Volume=25.4)
+    assert said(server)[-1] == "Campden: 1½ tablets for 25.4 gal"
+    from cbpi4_BrewStart.strings import t as say_in
+    assert say_in("notify_campden_many", "de", tablets="1½", volume="25.4 gal") == "Campden: 1½ Tabletten für 25.4 gal"
 
 
 def test_the_water_is_heated_to_ready_temp_less_craftbeerpis_cut_for_this_step(monkeypatch):

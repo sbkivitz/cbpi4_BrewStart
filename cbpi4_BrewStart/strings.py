@@ -91,11 +91,9 @@ MESSAGES = {
         ),
         # After how long the water takes, when BREWSTART_EFFICIENCY is set.
         "efficiency_from_past_brews": ", at {pct} % from past brews",
-        "notify_campden": (
-            "Campden: {tablets} tablet(s) for {volume} of brewing water - 1 per "
-            "20 gal / 75 L. Crush it and stir it in; it clears chlorine and "
-            "chloramine within minutes, in cold water or hot."
-        ),
+        "notify_campden": "Campden: {tablets} tablet for {volume}",
+        # More than one tablet.
+        "notify_campden_many": "Campden: {tablets} tablets for {volume}",
         "notify_campden_no_volume": (
             "The Campden reminder is on, but the water volume is blank - fill "
             "it in to get the dose."
@@ -386,11 +384,8 @@ MESSAGES = {
             "plus {margin} min Reserve."
         ),
         "efficiency_from_past_brews": ", bei {pct} % aus früheren Suden",
-        "notify_campden": (
-            "Campden: {tablets} Tablette(n) für {volume} Brauwasser - 1 pro "
-            "75 L / 20 gal. Zerdrücken und einrühren; sie neutralisiert Chlor "
-            "und Chloramin in wenigen Minuten, in kaltem wie in heißem Wasser."
-        ),
+        "notify_campden": "Campden: {tablets} Tablette für {volume}",
+        "notify_campden_many": "Campden: {tablets} Tabletten für {volume}",
         "notify_campden_no_volume": (
             "Die Campden-Erinnerung ist an, aber die Wassermenge ist leer - "
             "eintragen, dann kommt die Dosis."

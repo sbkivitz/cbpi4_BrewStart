@@ -1042,10 +1042,11 @@ class BrewStart(CBPiStep):
             self.cbpi.notify(self.name, t("notify_campden_no_volume", language),
                              NotificationType.WARNING)
             return
+        tablets = campden_tablets(water_l)
         self.cbpi.notify(
             self.name,
-            t("notify_campden", language,
-              tablets=format_tablets(campden_tablets(water_l)),
+            t("notify_campden_many" if tablets > 1 else "notify_campden", language,
+              tablets=format_tablets(tablets),
               volume=volume_label(volume, volume_unit, unit)),
             NotificationType.INFO,
         )
