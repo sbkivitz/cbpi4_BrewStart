@@ -11,8 +11,8 @@ On the real step, with the server faked as far as the step reaches into it, thes
 - at the heating start Heat_Kettle's target is Ready_Temp and its AUTO on, and the step stays: it never moves on by
   itself, and never switches an actor, the Mash Tun's pump included;
 - a ready time too soon for the heating heats at once;
-- once the water reads Ready_Temp it holds it and asks, once: the step's name, "Hot at ... Move it to the Mash
-  Tun, connect the hoses, then NEXT.", one action, Next Step, kept until answered;
+- once the water reads Ready_Temp it holds it and asks, once: the step's name, "The water is at ... Move it to the Mash
+  Tun, connect the hoses, then press NEXT.", one action, Next Step, kept until answered;
 - Next - the question's, or the screen's - switches Heat_Kettle's AUTO off before the next step starts, and so does
   Stop;
 - the ready time coming first is said once, with the reading, and the heating carries on;
@@ -278,7 +278,7 @@ def test_at_ready_temp_it_holds_and_asks_once(monkeypatch):
     asked = server.questions()
     assert len(asked) == 1, [n.message for n in server.notes]
     question = asked[0]
-    assert (question.title, question.message) == (NAME, "Hot at 152.0 \u00b0F. Move it to the Mash Tun, connect the hoses, then NEXT.")
+    assert (question.title, question.message) == (NAME, "The water is at 152.0 \u00b0F. Move it to the Mash Tun, connect the hoses, then press NEXT.")
     assert question.labels() == ["Next Step"] and question.keep is True
     assert server.step.kept == {("bs", "water"): "n{}".format(server.notes.index(question) + 1)}
     assert step.props[bs.BrewStart.ASKED_PROP] is True
@@ -303,7 +303,7 @@ def test_the_question_names_the_next_vessel_in_the_brewerys_unit(monkeypatch):
     assert asyncio.run(step._tick(wall.at, 100000.0)) is False
     server.water(66.7)
     assert tick(step, wall, 1) is False
-    assert [n.message for n in server.questions()] == ["Hot at 66.7 \u00b0C. Move it to the Big Tun, connect the hoses, then NEXT."]
+    assert [n.message for n in server.questions()] == ["The water is at 66.7 \u00b0C. Move it to the Big Tun, connect the hoses, then press NEXT."]
     assert step.summary == "Holding 66.7 \u00b0C · move the strike water"
 
 
@@ -311,7 +311,7 @@ def test_with_no_temperature_the_question_says_the_water_is_hot(monkeypatch):
     server, step, _ = heating(monkeypatch)
     step.props["Ready_Temp"] = ""
     step._ask()
-    assert [n.message for n in server.questions()] == ["The water is hot. Move it to the Mash Tun, connect the hoses, then NEXT."]
+    assert [n.message for n in server.questions()] == ["The water is hot. Move it to the Mash Tun, connect the hoses, then press NEXT."]
 
 
 def lifecycle(monkeypatch, then):
@@ -608,6 +608,6 @@ def test_the_new_words_are_in_german_too():
     for key in new:
         assert key in MESSAGES["en"] and key in MESSAGES["de"] and MESSAGES["de"][key] != MESSAGES["en"][key], key
     assert MESSAGES["en"]["notify_water_ready"].format(to="Mash Tun", target="130.7 \u00b0F") == (
-        "Hot at 130.7 \u00b0F. Move it to the Mash Tun, connect the hoses, then NEXT.")
+        "The water is at 130.7 \u00b0F. Move it to the Mash Tun, connect the hoses, then press NEXT.")
     assert MESSAGES["de"]["notify_water_ready"].format(to="Maischbottich", target="54.8 \u00b0C") == (
-        "Hei\u00df auf 54.8 \u00b0C. In den Maischbottich umf\u00fcllen, Schl\u00e4uche anschlie\u00dfen, dann NEXT.")
+        "Das Wasser hat 54.8 \u00b0C. In den Maischbottich umf\u00fcllen, Schl\u00e4uche anschlie\u00dfen, dann NEXT dr\u00fccken.")

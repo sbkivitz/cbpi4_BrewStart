@@ -219,8 +219,8 @@ MESSAGES = {
         "summary_heating_late": "Heating to {target} · late for {ready}",
         "summary_water_ready": "Holding {target} · move the strike water",
         # Word for word as Brew Day's row says it (bsHoldWords in the web UI), with and without the temperature.
-        "notify_water_ready": "Hot at {target}. Move it to the {to}, connect the hoses, then NEXT.",
-        "notify_water_ready_hot": "The water is hot. Move it to the {to}, connect the hoses, then NEXT.",
+        "notify_water_ready": "The water is at {target}. Move it to the {to}, connect the hoses, then press NEXT.",
+        "notify_water_ready_hot": "The water is hot. Move it to the {to}, connect the hoses, then press NEXT.",
         "notify_water_late": (
             "The water isn't ready by {ready}: the {kettle} reads {water}, short of {target}. BrewStart "
             "carries on heating it, and asks you to move it once it's there."
@@ -514,8 +514,8 @@ MESSAGES = {
         "summary_heating_now": "Heizt auf {target}",
         "summary_heating_late": "Heizt auf {target} · zu spät für {ready}",
         "summary_water_ready": "Hält {target} · Maischwasser umfüllen",
-        "notify_water_ready": "Heiß auf {target}. In den {to} umfüllen, Schläuche anschließen, dann NEXT.",
-        "notify_water_ready_hot": "Das Wasser ist heiß. In den {to} umfüllen, Schläuche anschließen, dann NEXT.",
+        "notify_water_ready": "Das Wasser hat {target}. In den {to} umfüllen, Schläuche anschließen, dann NEXT drücken.",
+        "notify_water_ready_hot": "Das Wasser ist heiß. In den {to} umfüllen, Schläuche anschließen, dann NEXT drücken.",
         "notify_water_late": (
             "Das Wasser ist bis {ready} nicht fertig: {kettle} misst {water}, Ziel {target}. BrewStart "
             "heizt weiter und bittet ums Umfüllen, sobald es so weit ist."
