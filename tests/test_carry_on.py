@@ -263,9 +263,11 @@ def test_nothing_is_allowed_when_the_settings_are_wrong(monkeypatch):
 
 
 def test_nothing_is_allowed_when_the_time_had_already_passed(monkeypatch):
+    """A time already passed at START heats at once, as no time does: the brewer pressed START, and nothing is left for
+    the server to carry on by itself after a restart."""
     step = scenario_starts_waiting(monkeypatch, dict(START_AT, StartDate="2026-10-23 21:00"))
     assert step.cbpi.step.allowed == {}
-    assert len(step.cbpi.offers()) == 1, step.cbpi.notes
+    assert step.cbpi.offers() == [] and step.arrived is True, step.cbpi.notes
 
 
 def test_a_server_that_cannot_allow_it_is_no_problem(monkeypatch):
@@ -282,7 +284,8 @@ def test_past_two_hours_it_never_starts_heating_by_itself(monkeypatch):
     step, handed = scenario_corrected_late(monkeypatch)
     assert not any(handed), handed
     offers = step.cbpi.offers()
-    assert len(offers) == 1 and "more than 2 hours after" in offers[0], step.cbpi.notes
+    assert len(offers) == 1 and "hours after the" in offers[0] and offers[0].endswith(
+        "so the heating didn't start by itself. Hold HEAT NOW to heat the water."), step.cbpi.notes
     assert "Long past" in step.summary, step.summary
 
 
@@ -292,10 +295,11 @@ def test_restarted_within_two_hours_of_ready_it_heats_at_once(monkeypatch):
     assert step.cbpi.step.allowed.get("bs") == (two_hours_after(READY), NAME)
 
 
-def test_restarted_more_than_two_hours_late_it_waits_for_next(monkeypatch):
+def test_restarted_more_than_two_hours_late_it_waits_for_heat_now(monkeypatch):
     step = scenario_restarted_at(monkeypatch, READY + timedelta(hours=2, minutes=30))
-    assert not step.arrived
-    assert any("more than 2 hours after" in m for m in step.cbpi.offers()), step.cbpi.notes
+    assert not step.arrived and step.waits_for_heat_now
+    assert step.cbpi.offers() == ["It's 09:30, 2 hours after the 07:00 you set, so the heating didn't start by "
+                                  "itself. Hold HEAT NOW to heat the water."], step.cbpi.notes
     assert "bs" not in step.cbpi.step.allowed, "nothing to allow - the promise has lapsed"
 
 

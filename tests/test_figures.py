@@ -173,8 +173,9 @@ def test_heating_late_says_it_too(monkeypatch):
     settings(server, BREWSTART_EFFICIENCY="85")
     server, step = make(server=server)
     asyncio.run(step.on_start())
-    late = [n.message for n in server.notes if n.message.startswith("Heating has to start now:")]
-    assert len(late) == 1 and re.search(r"needs about \d+ min, at 85 % from past brews, so the water", late[0]), late
+    late = [n.message for n in server.notes if n.message.startswith("Heating now.")]
+    assert len(late) == 1 and re.match(r"Heating now\. The water will be ready about \d\d:\d\d, later than the 07:00 "
+                                       r"you set\.$", late[0]), late
 
 
 def test_saving_the_form_plans_with_it_and_finds_nothing_wrong(monkeypatch):
@@ -258,14 +259,16 @@ def test_heat_now_records_the_plan_from_the_water_then(monkeypatch):
     Wall(NIGHT).install(monkeypatch)
     server = Server(hlt=60.0)
     settings(server)
-    server, step = make(server=server, props=dict(READY_BY, Mode="Today", StartTime="07:00"))
+    server, step = make(server=server)
     asyncio.run(step.on_start())
     step.running = True
+    asyncio.run(step._too_late(READY + timedelta(hours=3)))   # back hours late: it waits for HEAT NOW
     rows = recorded(server)
+    minutes = step.plan.heat_minutes                            # planned from the water at 60 F
     server.water(100.0)                                         # warmer by the time Heat now is pressed
     asyncio.run(server.questions()[0].action[0].method())
     planned = dict(rows)["brewstart.planned_min"]
-    assert planned == pytest.approx(step.plan.heat_minutes * (152 - 100) / (152 - 60), abs=0.01)
+    assert planned == pytest.approx(minutes * (152 - 100) / (152 - 60), abs=0.01)
 
 
 def test_before_a_strike_water_step_on_the_hlt_the_plan_is_recorded_at_the_handover(monkeypatch):

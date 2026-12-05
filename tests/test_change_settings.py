@@ -46,7 +46,7 @@ from cbpi.api.decorator import resolve_action  # noqa: E402
 from cbpi.api.step import StepResult, StepState  # noqa: E402
 from cbpi4_BrewStart.strings import MESSAGES  # noqa: E402
 from test_heats_its_kettle import (NIGHT, READY, READY_BY, Server, Wall, heating,  # noqa: E402
-                                   make, settle, tick)
+                                   make, restart, settle, tick)
 from test_step_clock import Kettle  # noqa: E402
 
 START_AT = dict(READY_BY, Timing="Start at", StartTime="06:00")
@@ -143,7 +143,7 @@ def test_its_words_are_in_german_too():
     keys = [k for k in MESSAGES["en"] if k.startswith("settings_") or k in (
         "action_change_settings", "notify_time_was", "notify_heating_estimate", "notify_holding",
         "notify_heating_moved", "notify_heating_moved_now", "notify_heating_estimate_now", "notify_heating_plain")]
-    assert len(keys) == 25
+    assert len(keys) == 23
     missing = [k for k in keys if k not in MESSAGES["de"]]
     assert missing == []
     assert MESSAGES["de"]["settings_hlt_under"] != MESSAGES["en"]["settings_hlt_under"]
@@ -218,11 +218,53 @@ def test_waiting_start_at_heats_from_its_time_whatever_autonext_says(monkeypatch
     assert tick(step, wall, 120) is False, "it moved on by itself"
 
 
+def test_waiting_the_time_cleared_heats_at_once_and_says_nothing(monkeypatch):
+    """Clearing the time sends StartTime, Mode and StartDate blank: taken while BrewStart waits, and it heats now. The
+    moment it kept and the server's leave to carry it on by itself after a restart go with the time."""
+    server, step, _ = waiting(monkeypatch)
+    assert server.step.allowed and step.props.get(bs.BrewStart.PLANNED_PROP)
+    step.props.update({bs.CBPiStep.RESUME_UNTIL_PROP: 1e12, bs.CBPiStep.RESUME_BY_PROP: "BrewStart"})
+    change(step, Mode="", StartDate="", StartTime="")
+    assert step.heating is True and server.kettle.auto("hlt") == (True, 152) and said(server) == []
+    assert (step.props["Mode"], step.props["StartDate"], step.props["StartTime"]) == ("", "", "")
+    assert step.ready_at is None and step.asked_for is None and step.target_start is None
+    assert bs.BrewStart.PLANNED_PROP not in step.props and bs.CBPiStep.RESUME_UNTIL_PROP not in step.props
+    assert step.summary == "Heating to 152.0 \u00b0F"
+
+
+def test_waiting_a_passed_time_heats_at_once_and_says_so_in_log(monkeypatch):
+    server, step, _ = waiting(monkeypatch, props=START_AT)
+    change(step, Mode="Date", StartDate="2026-10-23", StartTime="21:00")
+    assert step.heating is True and server.kettle.auto("hlt") == (True, 152)
+    assert [(n.message, n.type) for n in server.notes] == [("21:00 Fri has passed, so the water heats now.",
+                                                            NotificationType.INFO)]
+
+
+def test_heating_the_time_cleared_leaves_no_ready_time_and_says_nothing(monkeypatch):
+    server, step, wall = heating_with_parts(monkeypatch)
+    calls = list(server.kettle.calls)
+    change(step, Mode="", StartDate="", StartTime="")
+    assert step.heating is True and server.kettle.calls == calls and said(server) == []
+    assert step.ready_at is None and step.asked_for is None and step.summary == "Heating to 152.0 \u00b0F"
+    wall.at = READY + timedelta(hours=3)
+    assert tick(step, wall) is False and said(server) == [], "late for a time it no longer has"
+
+
+def test_no_time_restarted_goes_back_to_the_heating_and_is_never_carried_on(monkeypatch):
+    server, step, wall = waiting(monkeypatch, props=dict(READY_BY, Mode="", StartDate="", StartTime="",
+                                                         Heater_Watts=""))
+    assert step.heating is True and server.step.allowed == {}
+    server.notes.clear()
+    again = restart(step, server, wall)
+    assert again.heating is True and server.kettle.auto("hlt") == (True, 152) and server.notes == []
+    assert server.step.allowed == {}, "the server was left to carry it on by itself after a restart"
+
+
 def test_waiting_too_little_time_for_more_water_starts_the_heating_now(monkeypatch):
     server, step, _ = waiting(monkeypatch)
     change(step, Volume=200)
     assert step.heating is True and server.kettle.auto("hlt") == (True, 152)
-    assert [m for m in said(server) if m.startswith("Heating has to start now: from 60.0 °F it needs about ")]
+    assert [m for m in said(server) if m.startswith("Heating now. The water will be ready about ")]
 
 
 def test_waiting_the_campden_dose_for_new_water(monkeypatch):
@@ -250,8 +292,13 @@ def test_a_choice_from_an_older_form_sent_back_as_saved_is_no_change(monkeypatch
 
 
 def test_waiting_for_heat_now_a_new_time_plans_again_and_anything_else_waits_on(monkeypatch):
-    server, step, wall = waiting(monkeypatch, dict(READY_BY, StartDate="2026-10-23", StartTime="21:00"))
-    assert step.target_start is None and step.waits_for_heat_now
+    server, step, wall = waiting(monkeypatch)
+    wall.at = READY + timedelta(hours=2, minutes=30)              # back hours after its time, nobody pressing anything
+    step = restart(step, server, wall)
+    step.running = True
+    with_parts(server, step)
+    assert step.target_start is None and step.waits_for_heat_now and server.kettle.calls == []
+    wall.at = NIGHT
     change(step, Volume=16)
     assert step.target_start is None and said(server)[-1] == "Settings changed."
     change(step, Mode="Tomorrow", StartTime="07:00")
@@ -587,14 +634,9 @@ def test_with_the_level_warnings_off_the_water_is_taken_and_nothing_is_said(monk
                            "250.0 °F. Choose a lower temperature."),
     (dict(Heat_Kettle="nope"), "BrewStart's settings didn't change: there's no vessel 'nope' on the Hardware page. "
                                "Choose one that is there."),
-    (dict(Heat_Kettle="dry"), "BrewStart's settings didn't change: Ready by needs a Kettle that has a sensor"),
-    (dict(Ready_Temp=""), "BrewStart's settings didn't change: Ready by needs the Temperature the water must reach"),
-    (dict(StartTime="25:99"), "BrewStart's settings didn't change: Invalid start time '25:99' (expected HH:MM)"),
-    (dict(Mode="Today", StartTime="21:00", Volume=20), "Fri Oct 23, 21:00 has already passed, so BrewStart's "
-                                                       "settings didn't change. For tomorrow morning, choose "
-                                                       "Tomorrow."),
-    (dict(StartDate="2026-10-22"), "Thu Oct 22, 07:00 has already passed, so BrewStart's settings didn't change. "
-                                   "Choose a later day or time."),
+    (dict(Heat_Kettle="dry"), "BrewStart's settings didn't change: Ready by needs a Kettle that has a sensor."),
+    (dict(Ready_Temp=""), "BrewStart's settings didn't change: Ready by needs the Temperature the water must reach."),
+    (dict(StartTime="25:99"), "BrewStart's settings didn't change: Invalid start time '25:99' (expected HH:MM)."),
 ])
 def test_refused_waiting_with_nothing_changed(monkeypatch, settings, words):
     server, step, _ = waiting(monkeypatch)
@@ -603,7 +645,7 @@ def test_refused_waiting_with_nothing_changed(monkeypatch, settings, words):
 
 def test_refused_heating_with_the_heating_untouched(monkeypatch):
     server, step, _ = heating_with_parts(monkeypatch)
-    assert refused(server, step, Heat_Kettle="", Volume=20).endswith("Ready by needs a Kettle that has a sensor")
+    assert refused(server, step, Heat_Kettle="", Volume=20).endswith("Ready by needs a Kettle that has a sensor.")
     assert refused(server, step, Timing="Soon", StartTime="07:30").endswith("Choose Start at or Ready by.")
     assert server.kettle.auto("hlt") == (True, 152)
 
@@ -766,7 +808,10 @@ def test_stopped_a_new_time_is_worked_out_at_start(monkeypatch):
     change(step, StartTime="06:30")
     asyncio.run(step.on_start())
     assert step.asked_for == READY - timedelta(minutes=30)
-    assert refused(server, step, Mode="Today", StartTime="21:00").startswith("Fri Oct 23, 21:00 has already passed")
+    server.step.profile[0].status = StepState.STOP
+    step.running = False
+    change(step, Mode="Today", StartTime="21:00")                 # passed: kept, and START heats at once
+    assert step.props["StartTime"] == "21:00"
 
 
 def test_stopped_while_heating_nothing_heats_until_start_then_the_new_vessel_and_temperature(monkeypatch):

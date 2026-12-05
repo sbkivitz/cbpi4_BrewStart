@@ -84,6 +84,21 @@ def parse_datetime(value: str, language: str = DEFAULT_LANGUAGE) -> datetime:
     raise ValueError(t("err_datetime_invalid", language, value=value))
 
 
+def time_given(mode: str, start_time: str, start_date: str = "") -> bool:
+    """Whether BrewStart's settings give a time to wait for: StartTime, or, with Date (DateTime from older forms), a
+    whole date and time in StartDate alone. Without one, BrewStart heats as soon as its step starts."""
+    if str(start_time or "").strip():
+        return True
+    mode = (mode or MODE_TODAY).strip() or MODE_TODAY
+    if mode in (MODE_DATE, LEGACY_DATE):
+        try:
+            parse_datetime(start_date)
+        except ValueError:
+            return False
+        return True
+    return False
+
+
 def resolve_start(
     mode: str,
     start_time: str,
@@ -166,6 +181,18 @@ def format_countdown(seconds: int) -> str:
 _EN_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 _EN_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_DE_DAYS = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+
+
+def format_at(moment: datetime, now: datetime, language: str = DEFAULT_LANGUAGE,
+              twelve_hour: bool = False, day: bool = False) -> str:
+    """A moment as Brew Day says it: the time in CraftBeerPi's clock format, "7:00 AM" or "07:00", with the weekday
+    after it, "7:00 AM Sat" ("07:00 Sa" in German), when `day` is asked for or the moment isn't on `now`'s day."""
+    clock = format_clock(moment, twelve_hour)
+    if not day and moment.date() == now.date():
+        return clock
+    days = _DE_DAYS if normalise_language(language) == "de" else _EN_DAYS
+    return "{} {}".format(clock, days[moment.weekday()])
 
 
 def format_clock(moment: datetime, twelve_hour: bool = False) -> str:

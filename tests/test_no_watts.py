@@ -5,10 +5,13 @@ own words, with ALL SETTINGS, so BrewStart gives it the code no_watts rather tha
 offers Next Step for it, which would move on to the mash tun with the water cold:
 
 - saved without it: the warning says where to give it, with the code (kind) no_watts;
-- started without it: an error with the code and no button, the step waiting with _brewstart_problem "no_watts";
+- started without it: an error with the code, in whole sentences, its only button HEAT NOW, the step waiting with
+  _brewstart_problem "no_watts"; HEAT NOW heats the water now;
 - a save that gives the power while it waits plans the heating at once and the problem goes; a save that doesn't is
   kept, and it waits on;
-- any other setting that can't start (no time) still offers Next Step, as before;
+- no time needs no power: it heats as soon as the step starts;
+- another setting it can't start from never offers Next Step either: HEAT NOW where it can heat, nothing where it
+  can't;
 - err_ready_watts says where to give the power, in English and German.
 """
 
@@ -30,6 +33,8 @@ from test_heats_its_kettle import NIGHT, READY_BY, Server, Wall, make  # noqa: E
 
 NO_WATTS = dict(READY_BY, Heater_Watts="")
 WORDS = "Ready by needs the element's power in watts, more than 0. Give it in this step's Element power."
+ASK = ("Ready by needs the HLT element's power to plan the heating. Give it with ALL SETTINGS, or hold HEAT NOW to heat "
+       "the water now.")
 
 
 class Coded(Server):
@@ -74,10 +79,14 @@ def test_started_without_the_power_waits_for_it_with_no_next_step(monkeypatch):
     errors = [(n, k) for n, k in zip(server.notes, server.kinds) if n.type == NotificationType.ERROR]
     assert len(errors) == 1
     note, kind = errors[0]
-    assert kind == "no_watts" and WORDS in note.message
-    assert not note.action, "Next Step would move on with the water cold"
+    assert kind == "no_watts" and note.message == ASK
+    assert note.labels() == ["Heat now"], "Next Step would move on with the water cold"
     assert step.props.get("_brewstart_problem") == "no_watts"
-    assert step.target_start is None and WORDS in step.summary
+    assert step.target_start is None and step.summary == ASK and server.kettle.calls == []
+    server.notes.clear()
+    asyncio.run(note.action[0].method())
+    assert server.kettle.auto("hlt") == (True, 152) and step.heating is True
+    assert "_brewstart_problem" not in step.props and not step.no_watts and step.ready_at is None
 
 
 def test_the_power_saved_plans_the_heating_and_the_problem_goes(monkeypatch):
@@ -102,8 +111,38 @@ def test_reset_forgets_the_problem(monkeypatch):
     assert "_brewstart_problem" not in step.props
 
 
-def test_another_problem_still_offers_next_step(monkeypatch):
-    server, step = started(monkeypatch, props=dict(READY_BY, StartTime=""))
-    errors = [n for n in server.notes if n.type == NotificationType.ERROR]
-    assert len(errors) == 1 and errors[0].action, "a time missing still has its way on"
+def test_no_time_needs_no_power(monkeypatch):
+    server, step = started(monkeypatch, props=dict(NO_WATTS, Mode="", StartDate="", StartTime=""))
+    assert server.notes == [] and step.heating is True and server.kettle.auto("hlt") == (True, 152)
+    assert "_brewstart_problem" not in step.props and not step.no_watts
+
+
+@pytest.mark.parametrize("props, code, words, labels", [
+    (dict(READY_BY, Volume=""), "no_plan", "Ready by needs the Water volume (more than 0).", ["Heat now"]),
+    (dict(READY_BY, StartTime="25:99"), "bad_time", "Invalid start time '25:99' (expected HH:MM).", ["Heat now"]),
+    (dict(READY_BY, Heat_Kettle=""), "cannot_heat", "BrewStart needs the Kettle it heats, one that has a sensor.", []),
+], ids=["no-volume", "bad-time", "no-kettle"])
+def test_another_problem_never_offers_next_step(monkeypatch, props, code, words, labels):
+    server, step = started(monkeypatch, props=props)
+    errors = [(n, k) for n, k in zip(server.notes, server.kinds) if n.type == NotificationType.ERROR]
+    assert len(errors) == 1 and errors[0][1] == code and errors[0][0].message == words
+    assert errors[0][0].labels() == labels, "never Next Step, which would move on with the water cold"
+    assert step.props.get("_brewstart_problem") == code and step.summary == words and server.kettle.calls == []
+    assert not words.startswith("Error") and "Continue to the next step" not in words
+
+
+def test_a_save_that_mends_it_starts_it(monkeypatch):
+    server, step = started(monkeypatch, props=dict(READY_BY, Heat_Kettle=""))
+    change(step, Heat_Kettle="hlt", StartTime="")
+    assert step.heating is True and server.kettle.auto("hlt") == (True, 152)
     assert "_brewstart_problem" not in step.props
+
+
+def test_heat_now_is_kept_for_every_page_and_taken_down_once_the_power_plans_it(monkeypatch):
+    """HEAT NOW is a prompt kept for pages opened later, and goes from every page once it no longer stands: here, the
+    power saved and the heating planned."""
+    server, step = started(monkeypatch)
+    note = [n for n in server.notes if n.labels() == ["Heat now"]][0]
+    assert note.keep is True and server.step.kept.get((step.id, "heat_now")) is not None
+    change(step, Heater_Watts=5346)
+    assert (step.id, "heat_now") not in server.step.kept and (step.id, "heat_now") in server.step.withdrawn

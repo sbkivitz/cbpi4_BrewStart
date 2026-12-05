@@ -59,10 +59,10 @@ def test_a_new_time_and_a_refusal_in_12_hour(monkeypatch):
     assert s.notes[-1].message.startswith("Time changed, was Sat Oct 24, 7:00 AM. Ready by Sat Oct 24, 6:30 AM: "
                                           "heating starts about Sat Oct 24, "), s.notes[-1].message
     with pytest.raises(ValueError) as refused:
-        asyncio.run(step.change_time(Mode="Today", StartTime="21:15"))
-    assert str(refused.value) == ("Fri Oct 23, 9:15 PM has already passed, so BrewStart's time didn't change. For "
-                                  "tomorrow morning, choose Tomorrow.")
-    assert s.notes[-1].message == str(refused.value)
+        asyncio.run(step.change_time(StartTime="25:99"))
+    assert str(refused.value) == "BrewStart's time didn't change: Invalid start time '25:99' (expected HH:MM)."
+    asyncio.run(step.change_time(Mode="Today", StartTime="21:15"))
+    assert s.notes[-1].message == "9:15 PM Fri has passed, so the water heats now."
 
 
 def test_heating_and_late_lines_in_12_hour(monkeypatch):

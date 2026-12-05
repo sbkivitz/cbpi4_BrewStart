@@ -18,27 +18,40 @@ except ImportError:  # upstream CraftBeerPi: the wall clock is the only clock
 try:
     from .schedule import (L_PER_GAL, LEGACY_DATE, MODE_DATE, MODE_TODAY, MODES,
                            campden_tablets, efficiency_fraction,
-                           efficiency_setting, format_countdown, format_percent,
+                           efficiency_setting, format_at, format_countdown, format_percent,
                            format_start, format_tablets, format_temp,
                            is_fahrenheit, litres, plan_ready_by, resolve_start,
-                           vessel_j_k, volume_label, NoWatts)
+                           time_given, vessel_j_k, volume_label, NoWatts)
     from .strings import DEFAULT_LANGUAGE, normalise_language, t
 except ImportError:
     from cbpi4_BrewStart.schedule import (L_PER_GAL, LEGACY_DATE, MODE_DATE,
                                           MODE_TODAY, MODES, campden_tablets,
                                           efficiency_fraction,
-                                          efficiency_setting,
+                                          efficiency_setting, format_at,
                                           format_countdown, format_percent,
                                           format_start, format_tablets,
                                           format_temp, is_fahrenheit, litres,
                                           plan_ready_by, resolve_start,
-                                          vessel_j_k, volume_label, NoWatts)
+                                          time_given, vessel_j_k, volume_label,
+                                          NoWatts)
     from cbpi4_BrewStart.strings import DEFAULT_LANGUAGE, normalise_language, t
 
 logger = logging.getLogger(__name__)
 
 TIMING_START = "Start at"
 TIMING_READY = "Ready by"
+
+#: The codes of the settings BrewStart can't start from (_cannot_start), besides NoWatts.code: a day or time that can't
+#: be read, Ready by short of something it plans from, and no Kettle with a sensor or no Temperature.
+BAD_TIME = "bad_time"
+NO_PLAN = "no_plan"
+CANNOT_HEAT = "cannot_heat"
+
+
+def _sentence(words):
+    """`words` as a whole sentence, ending in a full stop."""
+    text = str(words).strip()
+    return text if not text or text[-1] in ".!?" else text + "."
 
 #: The server setting that picks the language of the step's form and messages.
 LANGUAGE_SETTING = "BREWSTART_LANGUAGE"
@@ -303,6 +316,9 @@ class BrewStart(CBPiStep):
       a minute, so water that cools overnight moves the start earlier rather
       than leaving the water short.
 
+    With no time, or one that isn't in the future, it heats as soon as its step
+    starts, whatever its Timing, and needs no element power.
+
     A Timing left blank is Ready by. The one exception, before a MashInStep on
     Heat_Kettle right after it - a recipe made for an older BrewStart, whose
     strike water step heats the water, holds it and asks for it to be moved -
@@ -342,10 +358,7 @@ class BrewStart(CBPiStep):
     The moment worked out is kept with the step (PLANNED_PROP), because Today
     and Tomorrow mean nothing on their own: a step that worked Tomorrow out
     again at 05:30 on brew day, after a restart, would wait until the day
-    after. And a time that had already passed when the brew was started is
-    never acted on by itself - an old Date, or Today chosen in the evening for
-    the next morning, would otherwise start heating at once with nobody
-    expecting it.
+    after.
 
     After a power cut, the step allows the server to carry it on by itself,
     and the step it hands over to, until RESUME_GRACE after the time it was
@@ -354,7 +367,7 @@ class BrewStart(CBPiStep):
     Every other step still waits for the brewer to answer "Resume brew?". And
     it never starts heating by itself later than that, however it got there -
     a Pi that booted with a clock hours behind and was corrected once the
-    wait had resumed included: past RESUME_GRACE it waits for Next Step.
+    wait had resumed included: past RESUME_GRACE it waits for HEAT NOW.
     """
 
     #: How far the wall clock may move against the monotonic clock between two
@@ -397,18 +410,25 @@ class BrewStart(CBPiStep):
     HEATING_PROP = "_brewstart_heating"
     ASKED_PROP = "_brewstart_asked"
 
-    #: Kept with the step, underscored as PLANNED_PROP, while it runs and can't plan: "no_watts", Ready by without the
-    #: element's power. Brew Day reads it to ask for the power in its own words, with ALL SETTINGS, where BrewStart's
-    #: error offers no Next Step (which would move on with the water cold). Gone once a save plans the heating, and
-    #: cleared by reset().
+    #: Kept with the step, underscored as PLANNED_PROP, while it runs and can't start as set: the code _cannot_start
+    #: gives - "no_watts", Ready by without the element's power, which Brew Day reads to ask for the power in its own
+    #: words, "bad_time", "no_plan" or "cannot_heat". BrewStart's notice then offers HEAT NOW where it can heat, never
+    #: Next Step, which would move on with the water cold. Gone once a save mends the settings, and cleared by reset().
     PROBLEM_PROP = "_brewstart_problem"
 
     #: The kind of the "move the water" question, for StepController.keep_step_prompt:
     #: one at a time, taken down when the step stops or ends.
     QUESTION_KIND = "water"
+    #: The kind of BrewStart's HEAT NOW prompt: kept on every page while it stands, taken down once the water heats, a
+    #: new time is planned, or the step stops or ends.
+    HEAT_NOW_KIND = "heat_now"
 
     #: Until on_start reads the server's setting.
     language = DEFAULT_LANGUAGE
+
+    #: With no time, or one that isn't in the future, BrewStart heats as soon as its step starts (1.3.0.post18 on).
+    #: CraftBeerPi reads it to know a BrewStart with its time cleared won't call that an error.
+    HEATS_WITHOUT_A_TIME = True
 
     async def NextStep(self, **kwargs):
         await self._hand_over()
@@ -425,15 +445,29 @@ class BrewStart(CBPiStep):
             return
         await self.next()
 
+    @action("Heat now", [])
     async def HeatNow(self, **kwargs):
-        """Heat now, on a Ready by whose time had passed: the water heats as if
-        its time had come. A button left from an earlier run does nothing."""
-        if not self._is_current() or getattr(self, "heating", False):
+        """HEAT NOW: the water heats now, as with no time to wait for - the button on BrewStart's notice that it didn't
+        heat by itself (long after its time) or can't plan the heating, and Brew Day's own, held while BrewStart waits
+        (POST /step2/action/{id}, action HeatNow). The moment it kept, the ready time and the server's leave to carry
+        it on by itself after a restart go. Said in LOG only, as the screens show the heating: "Heating the HLT to
+        132.0 °F now.". Heating, holding or handed over, and a button left from an earlier run, do nothing."""
+        if not self._is_current() or getattr(self, "heating", False) or getattr(self, "arrived", False):
             return
-        self.late_said = True  # it has passed, and the brewer knows
-        await self._start_heating(t("notify_heat_now", self.language,
-                                    kettle=self._kettle_name(),
-                                    target=format_temp(self._heat_to() or 0, self._unit())))
+        try:
+            if self._heats_itself():
+                self._check_heating()
+        except ValueError as exc:
+            await self._cannot_start(exc)
+            return
+        self.plan = None
+        self.ready_at = self.target_start = self.asked_for = None
+        self._forget()
+        self._no_carrying_on()
+        self._heat_now_gone()
+        self._problem(None)
+        await self._arrive(t("notify_heat_now", self.language, kettle=self._kettle_name(),
+                             target=format_temp(self._heat_to() or 0, self._unit())), NotificationType.INFO)
 
     def _is_current(self):
         """This instance is the running step's, as the core's MashInStep checks."""
@@ -491,28 +525,22 @@ class BrewStart(CBPiStep):
         return asked is not None and now > asked + self.RESUME_GRACE
 
     async def _too_late(self, now):
-        """The time has come, but long after the time asked for: wait for Next.
+        """The time has come, but long after the time asked for: wait for HEAT NOW.
 
         Reached after a power cut that outlasted the promise, or a clock
         corrected after the wait had resumed - a Raspberry Pi has no battery
         clock and boots with the time it last saved, hours behind after a long
         cut. Either way nobody is expecting heat now, so it is offered, not
-        started.
+        started: HEAT NOW is the notice's only button, as Next would move on
+        with the water cold.
         """
-        self.target_start = None  # _tick: only Next moves on
+        self.target_start = None  # _tick: only HEAT NOW, or a new time, moves it on
         self.summary = t("summary_too_late", self.language,
                          asked=self._at(self.asked_for))
         await self.push_update()
-        if self._heats_itself():
-            # Next would move on with the water cold: offered as Heat now instead.
-            self._offer_heat_now(t("notify_too_late_heat_now", self.language, now=self._at(now),
-                                   asked=self._at(self.asked_for),
-                                   hours=round(self.RESUME_GRACE.total_seconds() / 3600)))
-            return
-        self._offer_next(t("notify_too_late", self.language, now=self._at(now),
-                           asked=self._at(self.asked_for),
-                           hours=round(self.RESUME_GRACE.total_seconds() / 3600)),
-                         NotificationType.WARNING, wrap=False)
+        hours = int((now - self.asked_for).total_seconds() // 3600)
+        self._offer_heat_now(t("notify_too_late_heat_now", self.language, now=self._said_at(now, now),
+                               asked=self._said_at(self.asked_for, now), hours=hours))
 
     # ----------------------------------------------------------- messages
 
@@ -520,6 +548,11 @@ class BrewStart(CBPiStep):
         """A moment with its day, in BrewStart's language and CraftBeerPi's
         clock format: "Sat Nov 21, 7:00 AM", or "Sat Nov 21, 07:00"."""
         return format_start(moment, self.language, configured_twelve_hour(self.cbpi))
+
+    def _said_at(self, moment, now, day=False):
+        """A moment as Brew Day says it: "7:00 AM", with its weekday, "7:00 AM Sat", when `day` is asked for or it isn't
+        on now's day."""
+        return format_at(moment, now, self.language, configured_twelve_hour(self.cbpi), day)
 
     def _unit(self):
         return self.get_config_value("TEMP_UNIT", "C")
@@ -550,11 +583,8 @@ class BrewStart(CBPiStep):
             # Due only because of the spare minutes: still on time.
             return t("notify_ready_reached", self.language,
                      ready=self._at(self.ready_at))
-        return t("notify_ready_late", self.language,
-                 water=format_temp(self.plan.water_temp, self._unit()),
-                 heat=round(self.plan.heat_minutes),
-                 eta=self._at(eta), ready=self._at(self.ready_at),
-                 efficiency=self._efficiency_said())
+        return t("notify_ready_late", self.language, eta=self._said_at(eta, now),
+                 ready=self._said_at(self.ready_at, now))
 
     def _efficiency_said(self):
         """", at 85 % from past brews" after how long the water takes, when
@@ -571,57 +601,138 @@ class BrewStart(CBPiStep):
         return t("notify_start_at_reached", self.language, kettle=self._kettle_name(),
                  target=format_temp(self._heat_to() or 0, self._unit()))
 
-    def _offer_next(self, message, kind=NotificationType.INFO, wrap=True):
-        self.cbpi.notify(
-            self.name,
-            t("notify_next_step", self.language, message=message) if wrap else message,
-            kind,
-            action=[NotificationAction(
-                t("action_next_step", self.language), self.NextStep)],
-        )
-
-    def _offer_heat_now(self, message):
-        """A BrewStart that heats its kettle itself, whose time has passed: nothing
-        heats by itself, and the button is Heat now, not Next Step - Next would
-        move on to the mash tun with the water still cold."""
+    def _offer_heat_now(self, message, kind_of=NotificationType.WARNING, code=None):
+        """BrewStart's notice that nothing heats by itself, its only button HEAT NOW, never Next Step: Next would move
+        on to the mash tun with the water still cold. `code`, the notice's kind (_notify)."""
         self.waits_for_heat_now = True
-        self.cbpi.notify(
-            self.name, message, NotificationType.WARNING,
-            action=[NotificationAction(t("action_heat_now", self.language), self.HeatNow)],
-        )
+        prompt = self._notify(message, kind_of,
+                              action=[NotificationAction(t("action_heat_now", self.language), self.HeatNow)], kind=code,
+                              keep=True)
+        keep = getattr(getattr(self.cbpi, "step", None), "keep_step_prompt", None)
+        if prompt is not None and callable(keep):
+            try:
+                keep(self.id, self.HEAT_NOW_KIND, prompt)
+            except Exception as exc:  # noqa: BLE001 - a prompt never stops the brew
+                logger.debug("BrewStart: could not keep HEAT NOW - %s", exc)
 
-    async def _arrive(self, message):
+    def _heat_now_gone(self):
+        """HEAT NOW no longer stands - the water heats, or a time is planned: its prompt taken down from every page."""
+        self.waits_for_heat_now = False
+        withdraw = getattr(getattr(self.cbpi, "step", None), "withdraw_step_prompt", None)
+        if callable(withdraw):
+            try:
+                withdraw(self.id, self.HEAT_NOW_KIND)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("BrewStart: could not take HEAT NOW down - %s", exc)
+
+    async def _arrive(self, message, kind_of=NotificationType.SUCCESS):
         """The time has come: BrewStart heats Heat_Kettle itself, holds it and asks
         - Start at and Ready by alike - and only the brewer's Next moves on. Before
         a MashInStep on Heat_Kettle right after it, it hands over to that step,
-        which heats the water, holds it and asks (_hands_over)."""
+        which heats the water, holds it and asks (_hands_over). `message`, said as
+        it begins, as `kind_of`; None says nothing."""
         if self._heats_itself():
-            await self._start_heating(message)
+            await self._start_heating(message, kind_of=kind_of)
             return
         self._record_heating()
         self.arrived = True
         self.summary = t("summary_ready_reached", self.language)
         await self.push_update()
-        self.cbpi.notify(self.name, message, NotificationType.SUCCESS)
+        if message:
+            self.cbpi.notify(self.name, message, kind_of)
 
-    async def _already_passed(self, requested, mode):
-        """The time asked for was over before the brew was started.
-
-        A Date left from an earlier brew, or Today chosen in the evening for
-        the next morning. Heating at once would heat the water with nobody
-        expecting it. So nothing happens by itself: the brewer is told, and
-        Heat now heats the water.
-        """
-        self.target_start = None  # _tick: only Next moves on
-        self.summary = t("summary_passed", self.language, start=self._at(requested))
-        await self.push_update()
-        if self._heats_itself():
-            key = "notify_passed_today_heat_now" if mode == MODE_TODAY else "notify_passed_heat_now"
-            self._offer_heat_now(t(key, self.language, start=self._at(requested)))
+    async def _heat_at_once(self, passed=None):
+        """START with no time to wait for - none set, or one that isn't in the future: BrewStart heats Heat_Kettle as
+        soon as its step starts, Ready by and Start at alike, needing no element power, and holds the water until the
+        brewer's Next. Before a MashInStep on Heat_Kettle right after it, it hands over to that step at once. A passed
+        time is said in LOG ("7:00 AM Sat has passed, so the water heats now."); a blank one, nothing: the screen
+        START was pressed on shows the heating. Stopped once it had begun, it goes back to the heating, and to
+        holding with no second question. A moment kept from an earlier time is forgotten, and the server is never left
+        to carry it on by itself after a restart: the brewer, who started it, answers "Resume brew?". Without what it
+        heats, it can't start (_cannot_start)."""
+        self._forget()
+        self._no_carrying_on()
+        self.plan = None
+        self.ready_at = self.target_start = self.asked_for = None
+        try:
+            if self._heats_itself():
+                self._check_heating()
+        except ValueError as exc:
+            await self._cannot_start(exc)
             return
-        key = "notify_passed_today" if mode == MODE_TODAY else "notify_passed"
-        self._offer_next(t(key, self.language, start=self._at(requested)),
-                         NotificationType.WARNING, wrap=False)
+        if self.props.get(self.HEATING_PROP, False):
+            await self._start_heating(resumed=True)
+            logger.info("BrewStart: back to heating %s", self._kettle_name())
+            return
+        await self._arrive(self._passed_words(passed), NotificationType.INFO)
+        logger.info("BrewStart: no time to wait for; heating %s now", self._kettle_name())
+
+    def _passed_words(self, passed):
+        """"7:00 AM Sat has passed, so the water heats now.", for a time that isn't in the future; None for none."""
+        if passed is None:
+            return None
+        return t("notify_passed_heats_now", self.language, start=self._said_at(passed, brewing_now(), day=True))
+
+    def _no_carrying_on(self):
+        """Forget the server's leave to carry this step on by itself after a restart (StepController.allow_resume),
+        given for a time: with none, it waits for the brewer's "Resume brew?" instead."""
+        for key in (getattr(CBPiStep, "RESUME_UNTIL_PROP", None), getattr(CBPiStep, "RESUME_BY_PROP", None)):
+            if key and key in self.props:
+                try:
+                    del self.props[key]
+                except Exception:  # noqa: BLE001
+                    self.props[key] = ""
+
+    async def _cannot_start(self, exc, code=None):
+        """Settings BrewStart can't start from, at START or HEAT NOW: it heats nothing and waits, never offering Next
+        Step, which would move on with the water cold. A save that mends them starts it (change_settings,
+        change_time); where it can heat Heat_Kettle, HEAT NOW heats it now. One notice in whole sentences, with its
+        code, which the step also keeps (PROBLEM_PROP), so a screen can say it in its own words:
+
+        - no_watts: Ready by with a time to plan for, but without the element's power;
+        - bad_time: a day or time that can't be read;
+        - no_plan: Ready by with a time to plan for, but short of something else it plans from;
+        - cannot_heat: no Kettle with a sensor, or no Temperature. No HEAT NOW: nothing to heat."""
+        logger.error("BrewStart can't start as set: %s", exc)
+        self.plan = None
+        self.ready_at = self.target_start = None
+        exc, code = self._problem_of(exc, code)
+        words = (t("notify_no_watts", self.language, kettle=self._kettle_name()) if code == NoWatts.code
+                 else _sentence(exc))
+        self._problem(code)
+        self.summary = words
+        await self.push_update()
+        if code != CANNOT_HEAT:
+            self._offer_heat_now(words, NotificationType.ERROR, code)
+        else:
+            self._notify(words, NotificationType.ERROR, kind=code)
+
+    def _problem_of(self, exc, code=None):
+        """(the error to say, its code) for settings START can't start from (_cannot_start): nothing to heat first."""
+        try:
+            if self._heats_itself():
+                self._check_heating()
+        except ValueError as heating:
+            return heating, CANNOT_HEAT
+        if isinstance(exc, NoWatts):
+            return exc, NoWatts.code
+        return exc, code or getattr(exc, "code", None) or NO_PLAN
+
+    def _start_problem(self, now):
+        """The error START would meet with the settings as they are, or None."""
+        try:
+            requested, _ = self._when(now)
+        except ValueError as exc:
+            exc.code = BAD_TIME
+            return exc
+        try:
+            if requested is not None and self.ready_by:
+                self._plan(requested)
+            elif self._heats_itself():
+                self._check_heating()
+        except ValueError as exc:
+            return exc
+        return None
 
     def _tell_no_reading(self):
         heat = self._kettle("Heat_Kettle")
@@ -774,7 +885,7 @@ class BrewStart(CBPiStep):
         except Exception as exc:  # noqa: BLE001
             logger.warning("BrewStart: could not switch %s's AUTO off - %s", kettle.name, exc)
 
-    async def _start_heating(self, message=None, resumed=False):
+    async def _start_heating(self, message=None, resumed=False, kind_of=NotificationType.SUCCESS):
         """The time to heat: Heat_Kettle's target is what the water is heated to
         (_heat_to: Ready_Temp less CraftBeerPi's cut) and its AUTO on, and the
         step watches the water until it reads that.
@@ -796,7 +907,7 @@ class BrewStart(CBPiStep):
         if target is not None:
             await self._heat(target)
         if message and not resumed:
-            self.cbpi.notify(self.name, message, NotificationType.SUCCESS)
+            self.cbpi.notify(self.name, message, kind_of)
         self._show_heating()
         await self.push_update()
 
@@ -868,6 +979,8 @@ class BrewStart(CBPiStep):
                 plan = self._plan(ready_at)
             except ValueError:
                 pass
+        elif plan is None and getattr(self, "asked_for", None) is None:
+            plan = self._estimate(brewing_now())  # no time: the estimate, where the water and the element are given
         if plan is None:
             return
         try:
@@ -1022,8 +1135,8 @@ class BrewStart(CBPiStep):
     async def on_props_saved(self):
         """Feedback as soon as the brewer saves the step, not at brew time.
 
-        A time that has already passed, or settings the step cannot start
-        from, are said now - while the form is still in mind - rather than when
+        Settings the step cannot start from are said now - while the form is
+        still in mind - rather than when
         the brew is started, perhaps late at night. The Campden reminder, a
         dose for all the water, comes now too: saving the step is when the
         water is drawn. Called by this fork's server from 4.7.7.post15
@@ -1034,16 +1147,23 @@ class BrewStart(CBPiStep):
             self._notify(problem, NotificationType.WARNING, kind=code)
         self._say_campden()
 
-    def _notify(self, message, kind_of=NotificationType.INFO, action=None, kind=None):
+    def _notify(self, message, kind_of=NotificationType.INFO, action=None, kind=None, keep=False):
         """A notification under the step's name, with its code (kind) where it has one, so a screen can say it in its
-        own words: no_watts. A core without kind (before it had one) gets the words alone."""
-        args = (self.name, message, kind_of) + ((action,) if action else ())
+        own words: no_watts. A core without kind (before it had one) gets the words alone. `keep`, a prompt kept for
+        pages opened later, where the core can keep one."""
+        more = {"action": action} if action else {}
+        if keep:
+            try:
+                if "keep" in inspect.signature(self.cbpi.notify).parameters:
+                    more["keep"] = True
+            except (TypeError, ValueError):
+                pass
         if kind is None:
-            return self.cbpi.notify(*args)
+            return self.cbpi.notify(self.name, message, kind_of, **more)
         try:
-            return self.cbpi.notify(*args, kind=kind)
+            return self.cbpi.notify(self.name, message, kind_of, kind=kind, **more)
         except TypeError:
-            return self.cbpi.notify(*args)
+            return self.cbpi.notify(self.name, message, kind_of, **more)
 
     def _say_campden(self):
         """The Campden dose for all the water, when the reminder is on; or that the volume is blank."""
@@ -1088,17 +1208,23 @@ class BrewStart(CBPiStep):
 
         CraftBeerPi refuses a running step's settings, and a step waiting for its time is running, so Brew Day sets
         the time with this, the night before. Only the day and the time: not Timing, which can't change while the
-        step waits, and not the water, which the strike water box changes. A setting not given stays as it is.
+        step waits, and not the water, which the strike water box changes. A setting not given stays as it is, and one
+        given blank is kept blank: StartTime, Mode and StartDate all blank clear the time.
 
-        Waiting, the step plans again as START does - from the water as it is now, with Today and Tomorrow counted
-        from now - says the new start in its notice, and keeps the new moment, so a restart waits for it. Not yet
-        started or stopped, the settings are saved, and START plans from them. A ready time too soon for the heating
-        starts the heating now, as START does.
+        A time in the future: waiting - for its time, for HEAT NOW, or for settings it can start from - the step plans
+        again as START does, from the water as it is now, with Today and Tomorrow counted from now, says the new start
+        in its notice, and keeps the new moment, so a restart waits for it. A ready time too soon for the heating starts
+        the heating now, as START does.
 
-        Refused with nothing changed, the reason told to every screen as an info, for a time that has passed, a day
-        or time that can't be read, a day the form doesn't offer, and a step whose time has come, that has finished,
-        or that waits for Next Step. Raises ValueError with that reason then, so POST /step2/action/{id} answers 400
-        with it on a core that passes it on (4.7.7.post61 on).
+        No time, or one that isn't in the future: waiting, it heats at once, as START does then; heating, there is no
+        ready time to be late for any more, and the heating carries on.
+
+        Not yet started, or stopped, the settings are saved, and START plans from them.
+
+        Refused with nothing changed, the reason told to every screen as an info, for a day or time that can't be read,
+        a day the form doesn't offer, settings it can't plan or heat from, and a step whose time has come or that has
+        finished. Raises ValueError with that reason then, so POST /step2/action/{id} answers 400 with it on a core
+        that passes it on (4.7.7.post61 on).
 
         Ready by heating its kettle itself (1.3.0.post1): once the heating has begun, a new time only changes the ready
         time. The heating carries on, the water is still asked about once it reads Ready_Temp, and the word that the
@@ -1108,8 +1234,8 @@ class BrewStart(CBPiStep):
         language = self.language
         # Blank is Today, as in the form. Only a day given here must be one the form offers: one saved by an older
         # form (DateTime, Daily) and not given stays as it is, as any setting not given does.
-        mode = (str(self.props.get("Mode", None) or MODE_TODAY).strip() or MODE_TODAY) if Mode is None \
-            else (str(Mode).strip() or MODE_TODAY)
+        saved_mode = str(self.props.get("Mode", None) or "").strip() if Mode is None else str(Mode).strip()
+        mode = saved_mode or MODE_TODAY
         start_date = str(self.props.get("StartDate", None) or "").strip() if StartDate is None \
             else str(StartDate).strip()
         start_time = str(self.props.get("StartTime", None) or "").strip() if StartTime is None \
@@ -1122,22 +1248,25 @@ class BrewStart(CBPiStep):
         if waiting and getattr(self, "arrived", False) and not heating:
             moment = getattr(self, "target_start", None) or getattr(self, "asked_for", None)
             self._refuse_change(t("change_arrived", language, start=self._at(moment) if moment else "?"))
-        if waiting and getattr(self, "target_start", None) is None and not heating:
-            self._refuse_change(t("change_waiting_heat_now" if getattr(self, "waits_for_heat_now", False)
-                                  else "change_waiting_next", language))
         if Mode is not None and mode not in MODES:
-            self._refuse_change(t("change_problem", language, error=t("err_unknown_mode", language, mode=mode)))
+            self._refuse_change(t("change_problem", language, error=_sentence(t("err_unknown_mode", language,
+                                                                                mode=mode))))
         now = brewing_now()
+        passed = plan = None
         try:
-            requested = resolve_start(mode, start_time, start_date, now=now, language=language)
-            plan = self._plan(requested) if waiting and self.ready_by and not heating else None
+            requested = (resolve_start(mode, start_time, start_date, now=now, language=language)
+                         if time_given(mode, start_time, start_date) else None)
+            if requested is not None and requested <= now:
+                passed, requested = requested, None
+            if waiting and not heating:
+                if requested is not None and self.ready_by:
+                    plan = self._plan(requested)
+                elif self._heats_itself():
+                    self._check_heating()
         except ValueError as exc:
-            self._refuse_change(t("change_problem", language, error=exc))
-        if requested <= now:
-            key = "change_passed_today" if mode == MODE_TODAY else "change_passed"
-            self._refuse_change(t(key, language, start=self._at(requested)))
+            self._refuse_change(t("change_problem", language, error=_sentence(exc)))
 
-        self.props["Mode"] = mode
+        self.props["Mode"] = saved_mode
         self.props["StartDate"] = start_date
         self.props["StartTime"] = start_time
         if not waiting:
@@ -1145,27 +1274,73 @@ class BrewStart(CBPiStep):
             return
         was = self.asked_for
         if heating:
-            await self._ready_time_changed(was, requested, self._settings_key(mode, start_time, start_date))
+            if requested is None:
+                await self._time_dropped()
+            else:
+                await self._ready_time_changed(was, requested, self._settings_key(mode, start_time, start_date))
+            return
+        if requested is None:
+            await self._heat_now_instead(passed)
             return
         self.plan = plan
         self.ready_at = requested if plan is not None else None
         self.target_start = plan.start if plan is not None else requested
         self.asked_for = requested
         self.pre_notified = False
+        self._heat_now_gone()
+        self.late_said = False
+        self._problem(None)
         self._planned_at = brewing_monotonic()
         await self._keep(self._settings_key(mode, start_time, start_date), requested)
         # The server may carry it on by itself after a restart until two hours after the new time.
         await self._allow_resume(step_id=self.id)
-        logger.info("BrewStart: time changed to %s, was %s", self._at(requested), self._at(was))
+        logger.info("BrewStart: time changed to %s, was %s", self._at(requested), self._at(was) if was else "none")
         remaining = self.wall_clock_remaining(now)
         if remaining <= 0:
             # Ready by with less time left than the heating needs: it starts now, as at START.
             await self._arrive(self._due_message(now))
             return
-        self.cbpi.notify(self.name, t("notify_time_changed", language, was=self._at(was),
-                                      message=self._scheduled_message()), NotificationType.INFO)
+        words = (t("notify_time_changed", language, was=self._at(was), message=self._scheduled_message())
+                 if was is not None else self._scheduled_message())
+        self.cbpi.notify(self.name, words, NotificationType.INFO)
         self._show(remaining)
         await self.push_update()
+
+    async def _time_dropped(self):
+        """Heating or holding, and the time cleared, or set to one that isn't in the future: no ready time to be late
+        for, no moment kept, and no carrying on by itself after a restart. The heating carries on, and nothing more is
+        said: the screens show it."""
+        self.ready_at = self.asked_for = None
+        self.late_said = False
+        self._forget()
+        self._no_carrying_on()
+        await self._save()
+        self._show_heating()
+        await self.push_update()
+
+    async def _heat_now_instead(self, passed=None, new=None):
+        """Waiting - for its time, for HEAT NOW, or for settings it can start from - and the time cleared, or set to one
+        that isn't in the future: it heats at once, as START does then (_heat_at_once), a passed time said in LOG, a
+        cleared one not at all. The moment it kept and the server's leave to carry it on by itself after a restart go
+        with the time. Raises ValueError, nothing changed, without what it heats."""
+        if self._heats_itself():
+            self._check_heating()
+        _, _, _, notify_before = self._read_props()
+        self.plan = None
+        self.ready_at = self.target_start = self.asked_for = None
+        self.notify_before_seconds = notify_before * 60
+        self.kettle = self._kettle("Heat_Kettle")
+        self.pre_notified = False
+        self._heat_now_gone()
+        self.late_said = False
+        self._problem(None)
+        self._forget()
+        self._no_carrying_on()
+        await self._save()
+        logger.info("BrewStart: no time to wait for any more; heating %s now", self._kettle_name())
+        await self._arrive(self._passed_words(passed), NotificationType.INFO)
+        if new is not None:
+            self._tell_campden(new)
 
     async def _ready_time_changed(self, was, requested, key):
         """change_time once the heating has begun: only the time moves - for
@@ -1208,8 +1383,11 @@ class BrewStart(CBPiStep):
         and is raised as ValueError, so POST /step2/action/{id} answers 400 with those words.
 
         - Not started, or stopped: saved, and acted on as a saved form is (on_props_saved); START plans from them.
-        - Waiting for its time: planned again as change_time plans (_replan_waiting).
-        - Waiting for Next Step or Heat now: a new Timing, day or time plans again, as waiting; anything else is
+        - Waiting for its time: planned again as change_time plans (_replan_waiting). No time, or one that isn't in
+          the future, heats now.
+        - Waiting for HEAT NOW: a new Timing, day or time plans again, as waiting; anything else is saved, and it
+          waits on.
+        - Waiting for settings it can start from: a save that mends them plans again, or heats now; anything else is
           saved, and it waits on.
         - Start at, its time come: when it starts can't change; anything else is saved.
         - Heating or holding: _change_while_heating.
@@ -1416,21 +1594,24 @@ class BrewStart(CBPiStep):
             logger.warning("BrewStart: could not count the HLT's least water: %s", e)
             return None
 
-    def _settings_requested(self, now):
-        """The moment the settings ask for, worked out from `now` as START works it out. Raises _Refusal for one that
-        can't be read, or has passed."""
+    def _when(self, now):
+        """(the moment the settings ask for, worked out from `now` as START works it out, or None; the time given, where
+        it isn't in the future, or None). None for both with no time. Without a time in the future BrewStart heats as
+        soon as its step starts. Raises ValueError for a day or time that can't be read."""
         mode, start_time, start_date, _ = self._read_props()
-        try:
-            requested = resolve_start(mode, start_time, start_date, now=now, language=self.language)
-        except ValueError as exc:
-            raise _Refusal(t("settings_problem", self.language, error=exc)) from None
+        if not time_given(mode, start_time, start_date):
+            return None, None
+        requested = resolve_start(mode, start_time, start_date, now=now, language=self.language)
         if requested <= now:
-            self._refuse_passed(requested, mode)
-        return requested
+            return None, requested
+        return requested, None
 
-    def _refuse_passed(self, requested, mode):
-        key = "settings_passed_today" if mode == MODE_TODAY else "settings_passed"
-        raise _Refusal(t(key, self.language, start=self._at(requested) if requested else "?"))
+    def _settings_requested(self, now):
+        """_when, raising _Refusal for a day or time that can't be read."""
+        try:
+            return self._when(now)
+        except ValueError as exc:
+            raise _Refusal(t("settings_problem", self.language, error=_sentence(exc))) from None
 
     async def _apply_settings(self, new, before):
         """change_settings with `new` already in the step's settings: checked, then acted on. Raises _Refusal before
@@ -1452,16 +1633,22 @@ class BrewStart(CBPiStep):
                 raise _Refusal(t("settings_arrived", self.language, start=self._at(moment) if moment else "?"))
             await self._settings_kept(new)
             return
-        if getattr(self, "no_watts", False) and getattr(self, "target_start", None) is None:
-            # Waiting for the element's power: a save that gives it, or makes Ready by need none (Start at), plans the
-            # heating at once from the settings as saved; one that doesn't is saved, and it waits on.
-            if self._watts_given() or not self.ready_by:
+        if getattr(self, "problem", None) and getattr(self, "target_start", None) is None:
+            # Waiting for settings it can start from: a save that mends them - the element's power given, Start at
+            # chosen, the time cleared - plans the heating, or heats now, from the settings as saved; one that doesn't
+            # is saved, and it waits on, saying what it waits for again only when that has changed.
+            exc = self._start_problem(now)
+            if exc is None:
                 await self._replan_waiting(new, True, now)
+            elif self._problem_of(exc)[1] != self.problem:
+                await self._save()
+                await self._cannot_start(exc)
+                self._tell_campden(new)
             else:
                 await self._settings_kept(new)
             return
         if getattr(self, "target_start", None) is None and not (when or "Timing" in new):
-            # Waiting for Next Step or Heat now: only a new time plans again.
+            # Waiting for HEAT NOW: only a new time plans again.
             await self._settings_kept(new)
             return
         await self._replan_waiting(new, when, now)
@@ -1474,11 +1661,13 @@ class BrewStart(CBPiStep):
             return False
         return math.isfinite(watts) and watts > 0
 
-    def _no_watts(self, waits):
-        """Whether the step waits for the element's power (no_watts, and PROBLEM_PROP kept with the step)."""
-        self.no_watts = waits
-        if waits:
-            self.props[self.PROBLEM_PROP] = NoWatts.code
+    def _problem(self, code):
+        """What the step waits for settings to mend, by its code (_cannot_start), or None: kept with the step
+        (PROBLEM_PROP). no_watts, Ready by without the element's power, is also `no_watts`."""
+        self.problem = code
+        self.no_watts = code == NoWatts.code
+        if code:
+            self.props[self.PROBLEM_PROP] = code
         elif self.PROBLEM_PROP in self.props:
             try:
                 del self.props[self.PROBLEM_PROP]
@@ -1510,24 +1699,29 @@ class BrewStart(CBPiStep):
         await self.push_update()
 
     async def _replan_waiting(self, new, when, now):
-        """Waiting for its time - or for Next Step or Heat now, with a new Timing, day or time: planned again as
-        change_time plans, from the water as it reads now. The moment already planned stands unless the day or the
-        time changed, which count from now - or there was none. Kept for a restart, and the server may carry it on
-        until two hours after it. Too little time left for the heating starts it now, as START does."""
+        """Waiting for its time - or for HEAT NOW, with a new Timing, day or time, or for settings it can start from:
+        planned again as change_time plans, from the water as it reads now. The moment already planned stands unless
+        the day or the time changed, which count from now - or there was none. Kept for a restart, and the server may
+        carry it on until two hours after it. Too little time left for the heating starts it now, as START does. No
+        time, or one that isn't in the future, heats now (_heat_now_instead)."""
         mode, start_time, start_date, notify_before = self._read_props()
         was = getattr(self, "asked_for", None)
         if when or was is None:
-            requested = self._settings_requested(now)
+            requested, passed = self._settings_requested(now)
         else:
-            requested = was
-            if requested <= now:
-                self._refuse_passed(requested, mode)
+            requested, passed = was, None
+        if requested is None:
+            try:
+                await self._heat_now_instead(passed, new)
+            except ValueError as exc:
+                raise _Refusal(t("settings_problem", self.language, error=_sentence(exc))) from None
+            return
         try:
             plan = self._plan(requested) if self.ready_by else None
             if plan is None and self._heats_itself():
                 self._check_heating()
         except ValueError as exc:
-            raise _Refusal(t("settings_problem", self.language, error=exc)) from None
+            raise _Refusal(t("settings_problem", self.language, error=_sentence(exc))) from None
 
         self.plan = plan
         self.ready_at = requested if plan is not None else None
@@ -1536,9 +1730,9 @@ class BrewStart(CBPiStep):
         self.notify_before_seconds = notify_before * 60
         self.kettle = self._kettle("Heat_Kettle")
         self.pre_notified = False
-        self.waits_for_heat_now = False
+        self._heat_now_gone()
         self.late_said = False
-        self._no_watts(False)
+        self._problem(None)
         self._planned_at = brewing_monotonic()
         key = self._settings_key(mode, start_time, start_date)
         await self._keep(key, requested)
@@ -1568,21 +1762,23 @@ class BrewStart(CBPiStep):
           water reads Ready_Temp, at once if it already does.
         - A new day or time moves only the time, as change_time does once heating has begun; Timing only says
           whether there is a ready time to be late for. The heating carries on either way.
+        - No time, or one that isn't in the future: no ready time to be late for, and no carrying on by itself after a
+          restart. The heating carries on, and a change of the time alone says nothing more.
         - The water, its unit, the element's watts and the grain change the estimate the notice gives.
         """
         language = self.language
         present, old_id = before["Heat_Kettle"]
         old_kettle = self._kettle_by_id(old_id if present else None)
         was = getattr(self, "asked_for", None)
-        requested = self._settings_requested(now) if when else was
+        requested = self._settings_requested(now)[0] if when else was
         try:
-            if self.ready_by:
-                plan = self._plan(requested or now)
+            if self.ready_by and requested is not None:
+                plan = self._plan(requested)
             else:
                 self._check_heating()
                 plan = self._estimate(requested or now)
         except ValueError as exc:
-            raise _Refusal(t("settings_problem", language, error=exc)) from None
+            raise _Refusal(t("settings_problem", language, error=_sentence(exc))) from None
 
         moved = "Heat_Kettle" in new
         if moved and not await self._move_heating(old_kettle, before):
@@ -1596,13 +1792,19 @@ class BrewStart(CBPiStep):
                 reset()
             if getattr(self, "asked", False):
                 self.forget_wait()
-        if when:
+        if when and requested is not None:
             mode, start_time, start_date, _ = self._read_props()
             self.asked_for = self.ready_at = requested
             self.late_said = False
             key = self._settings_key(mode, start_time, start_date)
             await self._keep(key, requested)
             await self._allow_carrying_on()
+        elif when:
+            self.asked_for = self.ready_at = None
+            self.late_said = False
+            self._forget()
+            self._no_carrying_on()
+            await self._save()
         else:
             await self._save()
         if not self.ready_by:
@@ -1614,12 +1816,17 @@ class BrewStart(CBPiStep):
         unit = self._unit()
         values = dict(ready=self._at(self.ready_at) if getattr(self, "ready_at", None) else "?",
                       kettle=self._kettle_name(), target=format_temp(self._heat_to() or 0, unit))
+        if set(new) <= set(WHEN_SETTINGS) and self.asked_for is None:
+            self._show_heating()  # no time any more: the screens show the heating, and nothing more is said
+            await self.push_update()
+            return
         if set(new) <= set(WHEN_SETTINGS):
             words = t("notify_ready_time_changed" if self.ready_by else "notify_start_time_changed", language,
                       was=self._at(was) if was else "?", **values)
         else:
-            first = (t("notify_time_was", language, was=self._at(was) if was else "?")
-                     if when and requested != was else t("settings_changed", language))
+            first = (t("notify_time_was", language, was=self._at(was))
+                     if when and was is not None and requested is not None and requested != was
+                     else t("settings_changed", language))
             ready = bool(getattr(self, "ready_at", None))
             if moved:
                 body = t("notify_heating_moved" if ready else "notify_heating_moved_now", language,
@@ -1693,12 +1900,15 @@ class BrewStart(CBPiStep):
 
     def _settings_check(self, now):
         """_settings_problem's words, or None, and the problem's code: "no_watts" for Ready by without the element's
-        power (NoWatts), else None."""
-        mode, start_time, start_date, _ = self._read_props()
+        power (NoWatts), bad_time for a day or time that can't be read, else None. With no time, or one that isn't in
+        the future, only what it heats is checked: it heats as soon as its step starts."""
         try:
-            requested = resolve_start(mode, start_time, start_date, now=now,
-                                      language=self.language)
-            if self.ready_by:
+            try:
+                requested, _ = self._when(now)
+            except ValueError as exc:
+                exc.code = BAD_TIME
+                raise
+            if requested is not None and self.ready_by:
                 if not self.props.get("Heat_Kettle", None):
                     raise ValueError(t("err_ready_kettle", self.language))
                 plan_ready_by(requested, self._heat_to(),
@@ -1714,10 +1924,7 @@ class BrewStart(CBPiStep):
                 if self._ready_temp() is None:
                     raise ValueError(t("err_heat_temp", self.language))
         except ValueError as exc:
-            return t("saved_problem", self.language, error=exc), getattr(exc, "code", None)
-        if requested <= now:
-            key = "saved_passed_today" if mode == MODE_TODAY else "saved_passed"
-            return t(key, self.language, start=self._at(requested)), None
+            return t("saved_problem", self.language, error=_sentence(exc)), getattr(exc, "code", None)
         return None, None
 
     # ----------------------------------------------------------- planning
@@ -1898,8 +2105,10 @@ class BrewStart(CBPiStep):
     def _ready_time_again(self):
         """Heating or holding as the clock was reset: the ready time from the
         settings again, as START works it out. The heating carries on whatever
-        it is, as after change_time once heating has begun."""
+        it is, as after change_time once heating has begun. With no time it heated at once, and goes on as it is."""
         mode, start_time, start_date, _ = self._read_props()
+        if getattr(self, "asked_for", None) is None:
+            return
         try:
             requested = resolve_start(mode=mode, start_time=start_time, start_date=start_date,
                                       now=brewing_now(), language=self.language)
@@ -1963,7 +2172,7 @@ class BrewStart(CBPiStep):
         if self.arrived:
             return self._hands_over()
         if self.target_start is None:
-            return False  # a configuration error: only Next moves on
+            return False  # waiting for HEAT NOW, or for settings it can start from
         now = now or brewing_now()
         monotonic = brewing_monotonic() if monotonic is None else monotonic
         self._watch_clock(now, monotonic)
@@ -1992,8 +2201,7 @@ class BrewStart(CBPiStep):
         # One language for the whole plugin, from the server's settings. The
         # step's own Language setting, saved by older forms, is not read.
         self.language = configured_language(self.cbpi)
-        # A blank StartTime is a configuration error, as a blank StartDate is
-        # for a Date, not a quiet 06:00.
+        # A blank StartTime is no time to wait for: BrewStart heats as soon as its step starts (time_given).
 
         raw_notify = self.props.get("NotifyBefore", None)
         try:
@@ -2063,24 +2271,26 @@ class BrewStart(CBPiStep):
         self.asked = False
         self.late_said = False
         self.waits_for_heat_now = False
-        self._no_watts(False)
+        self._problem(None)
         mode, start_time, start_date, notify_before = self._read_props()
         self.kettle = self._kettle("Heat_Kettle")
         self.notify_before_seconds = notify_before * 60
         now = brewing_now()
         key = self._settings_key(mode, start_time, start_date)
 
+        requested = self._recall(key, now)
+        resumed = requested is not None
+        if not resumed:
+            try:
+                requested, passed = self._when(now)
+            except ValueError as exc:
+                await self._cannot_start(exc, BAD_TIME)
+                return
+            if requested is None:
+                # No time, or one that isn't in the future: heat as soon as the step starts.
+                await self._heat_at_once(passed)
+                return
         try:
-            requested = self._recall(key, now)
-            resumed = requested is not None
-            if not resumed:
-                requested = resolve_start(
-                    mode=mode,
-                    start_time=start_time,
-                    start_date=start_date,
-                    now=now,
-                    language=self.language,
-                )
             if self.ready_by:
                 self.plan = self._plan(requested)
                 self.ready_at = requested
@@ -2091,25 +2301,9 @@ class BrewStart(CBPiStep):
                     self._check_heating()
                 self.target_start = requested
         except ValueError as exc:
-            logger.error("BrewStart config error: %s", exc)
-            self.plan = None
-            self.ready_at = None
-            self.target_start = None
-            self.summary = t("error_prefix", self.language, error=exc)
-            if isinstance(exc, NoWatts):
-                # Ready by without the element's power: it waits for the power, and a save that gives it plans the
-                # heating (_apply_settings). No Next Step, which would move on with the water cold; the error carries
-                # its code, and the step keeps it (PROBLEM_PROP), so Brew Day asks for the power in its own words.
-                self._no_watts(True)
-                await self.push_update()
-                self._notify(t("error_prefix", self.language, error=exc), NotificationType.ERROR,
-                             kind=NoWatts.code)
-                return
-            await self.push_update()
-            # Never starts by itself after a configuration error: one
-            # notification, with the way on.
-            self._offer_next(t("error_prefix", self.language, error=exc),
-                             NotificationType.ERROR)
+            # Settings it can't plan or heat from: it waits for a save that mends them, or for HEAT NOW. Never Next
+            # Step, which would move on with the water cold (_cannot_start).
+            await self._cannot_start(exc)
             return
 
         if self.props.get(self.HEATING_PROP, False):
@@ -2123,9 +2317,6 @@ class BrewStart(CBPiStep):
             return
 
         if not resumed:
-            if requested <= now:
-                await self._already_passed(requested, mode)
-                return
             # Kept only once it stands: a moment that was never valid must not
             # come back later as if a brew had been interrupted on its way to it.
             await self._keep(key, requested)
@@ -2173,6 +2364,7 @@ class BrewStart(CBPiStep):
     async def reset(self):
         self.summary = ""
         self._forget()
+        self.problem = None
         self.no_watts = False
         for key in (self.HEATING_PROP, self.ASKED_PROP, self.PROBLEM_PROP):
             try:

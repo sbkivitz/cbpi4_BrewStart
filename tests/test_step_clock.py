@@ -203,11 +203,10 @@ def test_autonext_saved_by_an_older_form_is_not_read(monkeypatch, auto_next):
     assert step.heating is True and not [m for m, action in cbpi.notes if action], cbpi.notes
 
 
-def test_a_time_already_past_when_the_brew_starts_waits_for_next(monkeypatch):
-    """A time over before the brew was started is a mistake (an old date,
-    Today meant for tomorrow), so the step waits, whatever AutoNext says:
-    handing over at once would start the next step - on a Ready by profile,
-    the heating."""
+def test_a_time_already_past_when_the_brew_starts_heats_at_once(monkeypatch):
+    """A time over before the brew was started (an old date, Today meant for tomorrow) is no time to wait for: START
+    heats the water at once, as with no time, and LOG says why. Nothing is kept for a restart, and only Next moves
+    on."""
     monkeypatch.setattr(bs, "datetime", frozen(NIGHT))
     cbpi = Cbpi()
     step = step_with({"StartDate": "2026-10-23 21:00"}, cbpi)
@@ -217,10 +216,9 @@ def test_a_time_already_past_when_the_brew_starts_waits_for_next(monkeypatch):
         return [await step._tick(NIGHT + timedelta(minutes=m), 1.0 + m * 60)
                 for m in range(30)]
 
-    assert not any(asyncio.run(go())) and step.heating is False
-    offers = [m for m, action in cbpi.notes if action]
-    assert len(offers) == 1 and "has already passed, so nothing heats by itself" in offers[0], \
-        cbpi.notes
+    assert not any(asyncio.run(go())) and step.heating is True
+    assert [m for m, action in cbpi.notes if action] == [], cbpi.notes
+    assert "21:00 Fri has passed, so the water heats now." in [m for m, _ in cbpi.notes], cbpi.notes
     assert bs.BrewStart.PLANNED_PROP not in step.props, "a moment never acted on is not kept"
 
 
@@ -234,8 +232,8 @@ def test_a_configuration_error_never_starts_by_itself(monkeypatch):
         return [await step._tick(NIGHT + timedelta(hours=h), 1.0 + h * 3600) for h in range(12)]
 
     assert not any(asyncio.run(go()))
-    offers = [m for m, action in cbpi.notes if action]
-    assert len(offers) == 1 and "Kettle" in offers[0], cbpi.notes
+    assert [m for m, action in cbpi.notes if action] == [], "nothing to heat: no HEAT NOW, and never Next Step"
+    assert any("Kettle" in m for m, _ in cbpi.notes), cbpi.notes
 
 
 # ----------------------------------------------------------- ready by

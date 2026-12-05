@@ -257,8 +257,9 @@ def test_a_ready_time_too_soon_for_the_heating_heats_at_once(monkeypatch):
     asyncio.run(step.on_start())
     assert server.kettle.auto("hlt") == (True, 152)
     assert asyncio.run(step._tick(REAL_DATETIME(2026, 10, 24, 6, 41), 1.0)) is False
-    assert [n.message for n in server.notes if n.message.startswith("Heating has to start now:")], \
-        [n.message for n in server.notes]
+    late = [n.message for n in server.notes if n.message.startswith("Heating now.")]
+    assert len(late) == 1 and re.match(r"Heating now\. The water will be ready about 0[78]:\d\d, later than the 07:00 "
+                                       r"you set\.$", late[0]), [n.message for n in server.notes]
 
 
 def test_it_heats_whatever_autonext_an_older_form_saved(monkeypatch):
@@ -553,17 +554,15 @@ def test_forget_wait_on_a_stopped_step_that_had_asked(monkeypatch):
 
 # ----------------------------------------------------------- a time already passed
 
-def test_a_passed_time_offers_heat_now_not_next_step(monkeypatch):
+def test_a_passed_time_heats_at_once_and_says_so_in_log(monkeypatch):
     Wall(NIGHT).install(monkeypatch)
-    server, step = make(props=dict(READY_BY, Mode="Today", StartTime="07:00"))
+    server, step = make(props=dict(READY_BY, Mode="Today", StartTime="07:00", Heater_Watts=""))
     asyncio.run(step.on_start())
     step.running = True
-    offered = server.questions()
-    assert [n.labels() for n in offered] == [["Heat now"]], [n.message for n in server.notes]
-    assert offered[0].message.startswith("Fri Oct 23, 07:00 has already passed, so nothing heats by itself.")
-    assert server.kettle.calls == []
-    asyncio.run(offered[0].action[0].method())
-    assert server.kettle.auto("hlt") == (True, 152) and step.heating is True
+    assert server.questions() == [] and server.kettle.auto("hlt") == (True, 152) and step.heating is True
+    assert [(n.message, n.type) for n in server.notes] == [("07:00 Fri has passed, so the water heats now.",
+                                                            NotificationType.INFO)]
+    assert step.ready_at is None and bs.BrewStart.PLANNED_PROP not in step.props
     assert asyncio.run(step._tick(NIGHT + timedelta(seconds=1), 1.0)) is False
 
 
@@ -575,7 +574,8 @@ def test_long_after_the_ready_time_it_offers_heat_now(monkeypatch):
     wall.at = READY + timedelta(hours=2, minutes=30)
     again = restart(step, server, wall)
     assert [n.labels() for n in server.questions()] == [["Heat now"]]
-    assert "more than 2 hours after" in server.questions()[0].message
+    assert server.questions()[0].message == ("It's 09:30, 2 hours after the 07:00 you set, so the heating didn't "
+                                             "start by itself. Hold HEAT NOW to heat the water.")
     assert server.kettle.calls == [] and again.heating is False
 
 
@@ -603,8 +603,8 @@ def test_the_new_words_are_in_german_too():
            "notify_water_ready", "notify_water_ready_hot", "notify_water_late", "notify_ready_time_changed",
            "notify_cannot_heat",
            "notify_start_time_changed", "notify_start_at_scheduled", "notify_start_at_reached", "summary_heating_now",
-           "action_heat_now", "notify_heat_now", "notify_passed_today_heat_now", "notify_passed_heat_now",
-           "notify_too_late_heat_now", "change_waiting_heat_now")
+           "action_heat_now", "notify_heat_now", "notify_passed_heats_now", "notify_no_watts", "notify_ready_late",
+           "notify_too_late_heat_now")
     for key in new:
         assert key in MESSAGES["en"] and key in MESSAGES["de"] and MESSAGES["de"][key] != MESSAGES["en"][key], key
     assert MESSAGES["en"]["notify_water_ready"].format(to="Mash Tun", target="130.7 \u00b0F") == (

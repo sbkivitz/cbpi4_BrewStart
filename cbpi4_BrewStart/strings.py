@@ -45,7 +45,6 @@ MESSAGES = {
         "summary_waiting": "Start {start} · {countdown} to go",
         "notify_reached": "Scheduled start time reached.",
         "notify_reached_at": "Scheduled start time reached ({start}).",
-        "notify_next_step": "{message} Continue to the next step.",
         "notify_already_passed": "Start time has already passed ({start}).",
         "notify_scheduled": "Brew start scheduled for {start}",
         "notify_prewarn": "Brew start in {countdown}",
@@ -54,7 +53,6 @@ MESSAGES = {
             "({countdown} to go)."
         ),
         "action_next_step": "Next Step",
-        "error_prefix": "Error: {error}",
         "err_ready_kettle": "Ready by needs a Kettle that has a sensor",
         "err_ready_temp": (
             "Ready by needs the Temperature the water must reach"
@@ -76,10 +74,7 @@ MESSAGES = {
             "No usable reading from {kettle} - planning as if the water were "
             "at {assumed}, so heating starts early."
         ),
-        "notify_ready_late": (
-            "Heating has to start now: from {water} it needs about {heat} min{efficiency}, "
-            "so the water will be ready around {eta}, after {ready}."
-        ),
+        "notify_ready_late": "Heating now. The water will be ready about {eta}, later than the {ready} you set.",
         "notify_ready_reached": (
             "Time to heat - the water should be ready by {ready}."
         ),
@@ -98,32 +93,8 @@ MESSAGES = {
             "The Campden reminder is on, but the water volume is blank - fill "
             "it in to get the dose."
         ),
-        "notify_passed_today": (
-            "{start} has already passed, so nothing starts by itself. Press "
-            "Next Step to go on now - or stop the brew, set Day to Tomorrow "
-            "and start it again."
-        ),
-        "notify_passed": (
-            "{start} has already passed, so nothing starts by itself. Press "
-            "Next Step to go on now - or stop the brew, choose a later date "
-            "or time and start it again."
-        ),
-        "summary_passed": "{start} has passed - waiting for Next Step",
-        "notify_too_late": (
-            "It is now {now}, more than {hours} hours after the {asked} you "
-            "set, so heating does not start by itself. Press Next Step to "
-            "start it now."
-        ),
-        "summary_too_late": "Long past {asked} - waiting for Next Step",
+        "summary_too_late": "Long past {asked} - waiting for HEAT NOW",
         "saved_problem": "Saved, but this step cannot start as set: {error}",
-        "saved_passed_today": (
-            "Saved, but {start} has already passed. For tomorrow, set Day to "
-            "Tomorrow."
-        ),
-        "saved_passed": (
-            "Saved, but {start} has already passed. Choose a later date or "
-            "time."
-        ),
         # The action change_time: a new day and time, also while the step waits.
         "action_change_time": "Change time",
         "prop_change_mode": (
@@ -134,22 +105,6 @@ MESSAGES = {
         "notify_time_changed": "Time changed, was {was}. {message}",
         "change_finished": "BrewStart has finished, so its time can't change now.",
         "change_arrived": "BrewStart's time has come ({start}), so it can't change now.",
-        "change_waiting_next": (
-            "BrewStart is waiting for Next Step, so its time can't change now: "
-            "stop the brew, change it, then start it again."
-        ),
-        "change_waiting_heat_now": (
-            "BrewStart is waiting for Heat now, so its time can't change now: "
-            "stop the brew, change it, then start it again."
-        ),
-        "change_passed_today": (
-            "{start} has already passed, so BrewStart's time didn't change. For "
-            "tomorrow morning, choose Tomorrow."
-        ),
-        "change_passed": (
-            "{start} has already passed, so BrewStart's time didn't change. "
-            "Choose a later day or time."
-        ),
         "change_problem": "BrewStart's time didn't change: {error}",
         # The action change_settings: any setting, also while the step waits, heats or holds.
         "action_change_settings": "Change settings",
@@ -179,13 +134,6 @@ MESSAGES = {
         "settings_hlt_under": "Less than the {mash} of mash water.",
         "settings_hlt_low": "Leaves {left} in the HLT, under its {least} minimum.",
         "settings_problem": "BrewStart's settings didn't change: {error}",
-        "settings_passed_today": (
-            "{start} has already passed, so BrewStart's settings didn't change. For tomorrow morning, choose "
-            "Tomorrow."
-        ),
-        "settings_passed": (
-            "{start} has already passed, so BrewStart's settings didn't change. Choose a later day or time."
-        ),
         "settings_arrived": (
             "BrewStart's time has come ({start}), so when it starts can't change now: press Next Step to go on."
         ),
@@ -242,18 +190,15 @@ MESSAGES = {
             "{kettle}'s logic on the Hardware page."
         ),
         "action_heat_now": "Heat now",
-        "notify_heat_now": "Heating the {kettle} to {target} now, as you asked.",
-        "notify_passed_today_heat_now": (
-            "{start} has already passed, so nothing heats by itself. Press Heat now to heat the water now - "
-            "or stop the brew, set Day to Tomorrow and start it again."
-        ),
-        "notify_passed_heat_now": (
-            "{start} has already passed, so nothing heats by itself. Press Heat now to heat the water now - "
-            "or stop the brew, choose a later date or time and start it again."
-        ),
+        "notify_heat_now": "Heating the {kettle} to {target} now.",
         "notify_too_late_heat_now": (
-            "It is now {now}, more than {hours} hours after the {asked} you set, so heating does not start by "
-            "itself. Press Heat now to start it."
+            "It's {now}, {hours} hours after the {asked} you set, so the heating didn't start by itself. "
+            "Hold HEAT NOW to heat the water."
+        ),
+        "notify_passed_heats_now": "{start} has passed, so the water heats now.",
+        "notify_no_watts": (
+            "Ready by needs the {kettle} element's power to plan the heating. "
+            "Give it with ALL SETTINGS, or hold HEAT NOW to heat the water now."
         ),
         # The step form. The labels are the saved settings' names and cannot
         # change; name_* is what the form shows instead, prop_* the line under.
@@ -339,7 +284,6 @@ MESSAGES = {
         "summary_waiting": "Start {start} · noch {countdown}",
         "notify_reached": "Geplante Startzeit erreicht.",
         "notify_reached_at": "Geplante Startzeit erreicht ({start}).",
-        "notify_next_step": "{message} Weiter zum nächsten Step.",
         "notify_already_passed": "Startzeit bereits erreicht ({start}).",
         "notify_scheduled": "Braustart geplant für {start}",
         "notify_prewarn": "Braustart in {countdown}",
@@ -348,7 +292,6 @@ MESSAGES = {
             "(noch {countdown})."
         ),
         "action_next_step": "Nächster Step",
-        "error_prefix": "Fehler: {error}",
         "err_ready_kettle": "Ready by braucht einen Kessel mit Sensor",
         "err_ready_temp": (
             "Ready by braucht die Temperatur, die das Wasser erreichen soll"
@@ -370,10 +313,7 @@ MESSAGES = {
             "Kein gültiger Messwert von {kettle} - geplant, als hätte das "
             "Wasser {assumed}; der Heizbeginn ist daher früher."
         ),
-        "notify_ready_late": (
-            "Heizen muss jetzt beginnen: ab {water} dauert es ca. {heat} min{efficiency}, "
-            "das Wasser ist also gegen {eta} fertig, nach {ready}."
-        ),
+        "notify_ready_late": "Heizt jetzt. Das Wasser ist etwa um {eta} bereit, später als die eingestellten {ready}.",
         "notify_ready_reached": (
             "Heizbeginn erreicht - das Wasser soll um {ready} fertig sein."
         ),
@@ -390,33 +330,8 @@ MESSAGES = {
             "Die Campden-Erinnerung ist an, aber die Wassermenge ist leer - "
             "eintragen, dann kommt die Dosis."
         ),
-        "notify_passed_today": (
-            "{start} ist schon vorbei, darum startet nichts von selbst. Next "
-            "Step drücken, um jetzt weiterzumachen - oder den Brauvorgang "
-            "stoppen, Tag auf Tomorrow stellen und neu starten."
-        ),
-        "notify_passed": (
-            "{start} ist schon vorbei, darum startet nichts von selbst. Next "
-            "Step drücken, um jetzt weiterzumachen - oder den Brauvorgang "
-            "stoppen, ein späteres Datum oder eine spätere Uhrzeit wählen und "
-            "neu starten."
-        ),
-        "summary_passed": "{start} ist vorbei - wartet auf Next Step",
-        "notify_too_late": (
-            "Es ist {now}, mehr als {hours} Stunden nach dem eingestellten "
-            "{asked}, darum beginnt das Heizen nicht von selbst. Next Step "
-            "drücken, um jetzt zu beginnen."
-        ),
-        "summary_too_late": "{asked} ist lange vorbei - wartet auf Next Step",
+        "summary_too_late": "{asked} ist lange vorbei - wartet auf HEAT NOW",
         "saved_problem": "Gespeichert, aber so kann der Step nicht starten: {error}",
-        "saved_passed_today": (
-            "Gespeichert, aber {start} ist schon vorbei. Für morgen den Tag auf "
-            "Tomorrow stellen."
-        ),
-        "saved_passed": (
-            "Gespeichert, aber {start} ist schon vorbei. Ein späteres Datum "
-            "oder eine spätere Uhrzeit wählen."
-        ),
         "action_change_time": "Zeit ändern",
         "prop_change_mode": (
             "Today (heute) und Tomorrow (morgen) zählen ab der Änderung, wie ab "
@@ -426,22 +341,6 @@ MESSAGES = {
         "notify_time_changed": "Zeit geändert, vorher {was}. {message}",
         "change_finished": "BrewStart ist fertig, seine Zeit lässt sich nicht mehr ändern.",
         "change_arrived": "Die Zeit von BrewStart ist da ({start}), sie lässt sich nicht mehr ändern.",
-        "change_waiting_next": (
-            "BrewStart wartet auf Next Step, darum lässt sich die Zeit jetzt "
-            "nicht ändern: den Brauvorgang anhalten, ändern und wieder starten."
-        ),
-        "change_waiting_heat_now": (
-            "BrewStart wartet auf Jetzt heizen, darum lässt sich die Zeit jetzt "
-            "nicht ändern: den Brauvorgang anhalten, ändern und wieder starten."
-        ),
-        "change_passed_today": (
-            "{start} ist schon vorbei, darum bleibt die Zeit von BrewStart. Für "
-            "morgen früh den Tag auf Tomorrow stellen."
-        ),
-        "change_passed": (
-            "{start} ist schon vorbei, darum bleibt die Zeit von BrewStart. Ein "
-            "späteres Datum oder eine spätere Uhrzeit wählen."
-        ),
         "change_problem": "Die Zeit von BrewStart bleibt: {error}",
         "action_change_settings": "Einstellungen ändern",
         "settings_finished": (
@@ -476,14 +375,6 @@ MESSAGES = {
         "settings_hlt_under": "Weniger als die {mash} Einmaischwasser.",
         "settings_hlt_low": "Lässt {left} im HLT, unter seinem Minimum von {least}.",
         "settings_problem": "Die Einstellungen von BrewStart bleiben: {error}",
-        "settings_passed_today": (
-            "{start} ist schon vorbei, darum bleiben die Einstellungen von BrewStart. Für morgen früh den Tag auf "
-            "Tomorrow stellen."
-        ),
-        "settings_passed": (
-            "{start} ist schon vorbei, darum bleiben die Einstellungen von BrewStart. Ein späteres Datum oder eine "
-            "spätere Uhrzeit wählen."
-        ),
         "settings_arrived": (
             "Die Zeit von BrewStart ist da ({start}), wann es beginnt, lässt sich nicht mehr ändern: Next Step "
             "drücken, um weiterzumachen."
@@ -537,19 +428,15 @@ MESSAGES = {
             "von {kettle} auf der Seite Hardware prüfen."
         ),
         "action_heat_now": "Jetzt heizen",
-        "notify_heat_now": "{kettle} heizt jetzt auf {target}, wie gewünscht.",
-        "notify_passed_today_heat_now": (
-            "{start} ist schon vorbei, darum heizt nichts von selbst. Jetzt heizen drücken, um das Wasser "
-            "jetzt zu heizen - oder den Brauvorgang stoppen, Tag auf Tomorrow stellen und neu starten."
-        ),
-        "notify_passed_heat_now": (
-            "{start} ist schon vorbei, darum heizt nichts von selbst. Jetzt heizen drücken, um das Wasser "
-            "jetzt zu heizen - oder den Brauvorgang stoppen, ein späteres Datum oder eine spätere Uhrzeit "
-            "wählen und neu starten."
-        ),
+        "notify_heat_now": "{kettle} heizt jetzt auf {target}.",
         "notify_too_late_heat_now": (
-            "Es ist {now}, mehr als {hours} Stunden nach dem eingestellten {asked}, darum beginnt das Heizen "
-            "nicht von selbst. Jetzt heizen drücken, um zu beginnen."
+            "Es ist {now}, {hours} Stunden nach den eingestellten {asked}, daher hat das Heizen nicht von selbst "
+            "begonnen. HEAT NOW halten, um das Wasser zu heizen."
+        ),
+        "notify_passed_heats_now": "{start} ist vorbei, daher heizt das Wasser jetzt.",
+        "notify_no_watts": (
+            "Ready by braucht die Leistung des Heizstabs im {kettle}, um das Heizen zu planen. Unter ALL SETTINGS "
+            "angeben, oder HEAT NOW halten, um das Wasser jetzt zu heizen."
         ),
         "name_timing": "Zeitpunkt",
         "name_mode": "Tag",

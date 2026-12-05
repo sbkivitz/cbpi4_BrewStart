@@ -225,24 +225,20 @@ def saved(monkeypatch, props, at=NIGHT, cbpi=None):
     return cbpi
 
 
-def test_saving_today_for_a_time_already_gone_says_so_at_once(monkeypatch):
-    cbpi = saved(monkeypatch, {"Mode": "Today", "StartTime": "07:00"})
-    assert cbpi.said("Saved, but Fri Oct 23, 07:00 has already passed. For tomorrow, "
-                     "set Day to Tomorrow."), cbpi.notes
-
-
-def test_saving_a_date_already_gone_says_so(monkeypatch):
-    cbpi = saved(monkeypatch, {"Mode": "Date", "StartDate": "2026-10-20", "StartTime": "07:00"})
-    assert cbpi.said("Saved, but Tue Oct 20, 07:00 has already passed. Choose a later date"), \
-        cbpi.notes
+def test_saving_no_time_or_one_already_gone_says_nothing(monkeypatch):
+    """No time, or one that isn't in the future, isn't a mistake: the step heats as soon as it starts."""
+    for props in ({"Mode": "Today", "StartTime": "07:00"}, {"Mode": "Date", "StartDate": "2026-10-20", "StartTime": "07:00"},
+                  {"Mode": "Tomorrow", "StartTime": ""}, dict(HERMS, Mode="", StartDate="", StartTime="", Heater_Watts="")):
+        cbpi = saved(monkeypatch, props)
+        assert not cbpi.said("Saved"), (props, cbpi.notes)
 
 
 def test_saving_ready_by_without_what_it_needs_says_what(monkeypatch):
     for props, says in (
             (dict(HERMS, Heat_Kettle=""), "Ready by needs a Kettle"),
             (dict(HERMS, Heater_Watts=""), "Ready by needs the element's power in watts, more than 0. Give it in this step's Element power."),
-            (dict(HERMS, Volume=0), "Ready by needs the Water volume"),
-            ({"Mode": "Tomorrow", "StartTime": ""}, "The time is blank")):
+            (dict(HERMS, Volume=0), "Ready by needs the Water volume (more than 0)."),
+            ({"Mode": "Tomorrow", "StartTime": "25:00"}, "Invalid start time '25:00' (expected HH:MM).")):
         cbpi = saved(monkeypatch, props)
         assert cbpi.said("Saved, but this step cannot start as set: " + says), cbpi.notes
 
@@ -328,30 +324,29 @@ def test_a_date_and_time_from_the_pickers(monkeypatch):
     assert step.target_start == REAL_DATETIME(2026, 10, 25, 6, 30)
 
 
-def test_today_chosen_in_the_evening_for_the_morning_does_not_heat_now(monkeypatch):
-    """Today with a time already passed would hand over at once - on a Ready
-    by profile, to the step that heats - so the step waits, and says what to
-    change."""
+def test_a_time_already_gone_at_start_heats_now_and_says_so_in_log(monkeypatch):
+    """Today with a time already passed - chosen in the evening for the morning, say - is no time to wait for: START
+    heats the water at once, and LOG says why."""
     monkeypatch.setattr(bs, "datetime", frozen(NIGHT))
     cbpi = hlt_and_tun()
     step = step_with(dict(HERMS, Mode="Today", StartDate="", StartTime="07:00"), cbpi)
     assert not any(ticks(step, NIGHT, 60))
-    offers = [m for m, action in cbpi.notes if action]
-    assert len(offers) == 1, cbpi.notes
-    assert "Fri Oct 23, 07:00 has already passed" in offers[0]
-    assert "set Day to Tomorrow" in offers[0]
-    assert step.summary == "Fri Oct 23, 07:00 has passed - waiting for Next Step"
+    assert [m for m, action in cbpi.notes if action] == [], cbpi.notes
+    assert cbpi.said("07:00 Fri has passed, so the water heats now."), cbpi.notes
+    assert cbpi.kettle.auto("hlt") == (True, 163) and step.summary == "Heating to 163.0 \u00b0F"
 
 
-def test_a_blank_start_time_never_starts(monkeypatch):
-    """A blank StartTime never starts at a guessed time such as 06:00: the
-    brewer is told the time is blank."""
+def test_a_blank_start_time_heats_as_soon_as_the_step_starts(monkeypatch):
+    """A blank StartTime, whatever the Timing, is no time to wait for: never a guessed time such as 06:00, and never an
+    error. START heats at once, needing no element power, says nothing of its own, and only Next moves on."""
     monkeypatch.setattr(bs, "datetime", frozen(NIGHT))
-    cbpi = Cbpi()
-    step = step_with({"Mode": "Tomorrow", "StartTime": ""}, cbpi)
-    assert not any(ticks(step, NIGHT, 12 * 60))
-    offers = [m for m, action in cbpi.notes if action]
-    assert len(offers) == 1 and "The time is blank" in offers[0], cbpi.notes
+    for timing in ("Ready by", "Start at", ""):
+        cbpi = hlt_and_tun()
+        step = step_with(dict(HERMS, Timing=timing, Mode="Tomorrow", StartTime="", Heater_Watts=""), cbpi)
+        assert not any(ticks(step, NIGHT, 12 * 60))
+        assert cbpi.kettle.auto("hlt") == (True, 163), timing
+        assert cbpi.notes == [], (timing, cbpi.notes)
+        assert step.target_start is None and step.ready_at is None and "_brewstart_problem" not in step.props
 
 
 def test_messages_follow_the_servers_language(monkeypatch):
@@ -424,7 +419,7 @@ def test_ready_by_resumed_too_late_to_be_on_time_heats_at_once(monkeypatch):
     assert ticks(again, late, 1) == [False]       # heating, and only Next moves on
     assert again.ready_at == REAL_DATETIME(2026, 10, 24, 7, 0)
     assert cbpi.kettle.auto("hlt") == (True, 163)
-    assert cbpi.said("Heating has to start now"), cbpi.notes
+    assert cbpi.said("Heating now. The water will be ready about "), cbpi.notes
 
 
 def test_reset_forgets_the_moment(monkeypatch):

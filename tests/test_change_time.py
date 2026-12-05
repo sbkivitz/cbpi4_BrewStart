@@ -9,10 +9,11 @@ running. So Brew Day, which sets the time the night before, calls the step's act
   is, Today and Tomorrow counted from the change, the notice saying the new start, the moment kept for a restart and
   the server allowed to carry it on until two hours after the new time; a ready time too soon for the heating starts
   the heating now, as START does; a setting not given stays as it is, a day from an older form included, and a blank
-  day is Today, as in the form;
-- refused, with nothing changed and every screen told why as an info: a time that has passed, a time that can't be
-  read, a day it doesn't offer, a step whose time has come, one waiting for Next Step or Heat now, and one that has
-  finished;
+  day is Today, as in the form; waiting for HEAT NOW, a new time plans again;
+- no time, or one that isn't in the future: waiting, it heats at once, a passed time said in LOG and a cleared one not
+  at all; heating, the heating carries on with no ready time to be late for; not yet started, it is saved;
+- refused, with nothing changed and every screen told why as an info, in whole sentences: a time that can't be read, a
+  day it doesn't offer, a step whose time has come, one with nothing to heat, and one that has finished;
 - Ready by heating its kettle itself (1.3.0.post1): once the heating has begun, a new time only changes the ready time, and
   the heating carries on;
 - not yet started, the time is saved for START, as the form saves it;
@@ -150,7 +151,7 @@ def test_the_action_is_declared_with_the_day_and_the_time():
 def test_its_words_are_in_german_too():
     keys = [k for k in MESSAGES["en"] if k.startswith(("change_", "prop_change_")) or
             k in ("action_change_time", "notify_time_changed")]
-    assert len(keys) == 11 and all(k in MESSAGES["de"] for k in keys)
+    assert len(keys) == 7 and all(k in MESSAGES["de"] for k in keys)
     assert [p.display_label for p in bs.change_time_parameters("de")] == ["Tag", "Datum", "Uhrzeit"]
 
 
@@ -184,7 +185,7 @@ def test_a_day_from_an_older_form_not_given_stays_and_a_blank_day_is_today(monke
     change(step, StartTime="06:30")
     assert step.props["Mode"] == "DateTime" and step.asked_for == READY - timedelta(minutes=30)
     change(step, Mode="", StartTime="23:30")
-    assert step.props["Mode"] == "Today" and step.asked_for == NIGHT + timedelta(hours=1, minutes=30)
+    assert step.props["Mode"] == "" and step.asked_for == NIGHT + timedelta(hours=1, minutes=30)
 
 
 def test_tomorrow_counts_from_the_change(monkeypatch):
@@ -219,25 +220,35 @@ def test_a_restart_waits_for_the_changed_time(monkeypatch):
 
 # ----------------------------------------------------------- refused
 
-def test_a_time_that_has_passed_is_refused(monkeypatch):
+def test_a_time_that_has_passed_heats_at_once_and_says_so_in_log(monkeypatch):
     step, _ = waiting(monkeypatch)
-    said = refused(step, Mode="Today", StartTime="21:00")
-    assert said == ("Fri Oct 23, 21:00 has already passed, so BrewStart's time didn't change. For tomorrow morning, "
-                    "choose Tomorrow.")
-    said = refused(step, Mode="Date", StartDate="2026-10-22", StartTime="07:00")
-    assert said.endswith("has already passed, so BrewStart's time didn't change. Choose a later day or time.")
+    step.props.update({bs.CBPiStep.RESUME_UNTIL_PROP: 1e12, bs.CBPiStep.RESUME_BY_PROP: "BrewStart"})
+    change(step, Mode="Today", StartTime="21:00")
+    assert step.heating is True and step.cbpi.kettle.auto("hlt") == (True, 152)
+    assert step.cbpi.notes == [("21:00 Fri has passed, so the water heats now.", NotificationType.INFO)]
+    assert (step.target_start, step.ready_at, step.asked_for, step.plan) == (None, None, None, None)
+    assert step.props["StartTime"] == "21:00" and bs.BrewStart.PLANNED_PROP not in step.props
+    assert bs.CBPiStep.RESUME_UNTIL_PROP not in step.props, "left to carry on by itself after a restart"
+
+
+def test_a_cleared_time_heats_at_once_and_says_nothing(monkeypatch):
+    step, _ = waiting(monkeypatch)
+    change(step, Mode="", StartDate="", StartTime="")
+    assert step.heating is True and step.cbpi.kettle.auto("hlt") == (True, 152) and step.cbpi.notes == []
+    assert (step.props["Mode"], step.props["StartDate"], step.props["StartTime"]) == ("", "", "")
+    assert step.summary == "Heating to 152.0 \u00b0F"
 
 
 def test_a_time_that_cant_be_read_is_refused(monkeypatch):
     step, _ = waiting(monkeypatch)
     assert refused(step, StartTime="25:99") == ("BrewStart's time didn't change: Invalid start time '25:99' "
-                                                "(expected HH:MM)")
+                                                "(expected HH:MM).")
     assert refused(step, Mode="Date", StartDate="", StartTime="07:00").startswith("BrewStart's time didn't change")
 
 
 def test_a_day_it_doesnt_offer_is_refused(monkeypatch):
     step, _ = waiting(monkeypatch)
-    assert refused(step, Mode="Daily", StartTime="07:00") == "BrewStart's time didn't change: Unknown mode 'Daily'"
+    assert refused(step, Mode="Daily", StartTime="07:00") == "BrewStart's time didn't change: Unknown mode 'Daily'."
 
 
 def test_once_a_start_at_heats_a_new_time_changes_nothing_of_the_heating(monkeypatch):
@@ -269,24 +280,28 @@ def test_once_it_heats_a_new_time_only_moves_the_ready_time(monkeypatch):
     assert step.cbpi.step.allowed["bs"][0] == (READY + timedelta(hours=2, minutes=30)).timestamp()
     assert step.props[bs.BrewStart.PLANNED_PROP].endswith((READY + timedelta(minutes=30)).isoformat())
     assert step.summary == "Heating to 152.0 °F · ready by Sat Oct 24, 07:30"
-    assert refused(step, Mode="Date", StartDate="2026-10-23", StartTime="21:00").startswith(
-        "Fri Oct 23, 21:00 has already passed")
+    step.cbpi.notes.clear()
+    change(step, Mode="Date", StartDate="2026-10-23", StartTime="21:00")  # passed: no ready time to be late for
+    assert step.ready_at is None and step.asked_for is None and step.cbpi.notes == []
+    assert step.heating is True and step.cbpi.kettle.calls == calls, "the heating was touched"
+    assert step.summary == "Heating to 152.0 \u00b0F"
 
 
-def test_refused_while_it_waits_for_next_step(monkeypatch):
-    step, _ = waiting(monkeypatch, dict(START_AT, Heat_Kettle=""))   # nothing to heat: it waits for Next Step
-    assert step.target_start is None
+def test_refused_with_nothing_to_heat(monkeypatch):
+    step, _ = waiting(monkeypatch, dict(START_AT, Heat_Kettle=""))   # nothing to heat: it waits for the settings
+    assert step.target_start is None and step.props[bs.BrewStart.PROBLEM_PROP] == "cannot_heat"
     assert refused(step, Mode="Tomorrow", StartTime="07:00") == (
-        "BrewStart is waiting for Next Step, so its time can't change now: stop the brew, change it, then start it "
-        "again.")
+        "BrewStart's time didn't change: BrewStart needs the Kettle it heats, one that has a sensor.")
+    assert refused(step, StartTime="") == (
+        "BrewStart's time didn't change: BrewStart needs the Kettle it heats, one that has a sensor.")
 
 
-def test_refused_while_it_waits_for_heat_now(monkeypatch):
-    step, _ = waiting(monkeypatch, dict(READY_BY, Mode="Date", StartDate="2026-10-23", StartTime="21:00"))
-    assert step.target_start is None
-    assert refused(step, Mode="Tomorrow", StartTime="07:00") == (
-        "BrewStart is waiting for Heat now, so its time can't change now: stop the brew, change it, then start it "
-        "again.")
+def test_waiting_for_heat_now_a_new_time_plans_again(monkeypatch):
+    step, _ = waiting(monkeypatch)
+    asyncio.run(step._too_late(READY + timedelta(hours=3)))      # back hours late, nobody pressing anything
+    assert step.target_start is None and step.waits_for_heat_now
+    change(step, Mode="Tomorrow", StartTime="07:00")
+    assert step.asked_for == READY and step.target_start == step.plan.start and not step.waits_for_heat_now
 
 
 def test_refused_once_it_has_finished(monkeypatch):
@@ -307,7 +322,10 @@ def test_not_started_the_time_is_saved_for_start(monkeypatch):
     assert step.asked_for == READY - timedelta(minutes=15)
 
 
-def test_not_started_a_passed_time_is_refused_too(monkeypatch):
+def test_not_started_a_passed_or_cleared_time_is_saved_for_start(monkeypatch):
     Wall(NIGHT).install(monkeypatch)
     step = make(READY_BY, StepState.INITIAL)
-    assert refused(step, Mode="Today", StartTime="20:00").startswith("Fri Oct 23, 20:00 has already passed")
+    change(step, Mode="Today", StartTime="20:00")
+    assert step.props["StartTime"] == "20:00" and step.cbpi.step.saves == 1 and step.cbpi.notes == []
+    change(step, Mode="", StartDate="", StartTime="")
+    assert (step.props["Mode"], step.props["StartDate"], step.props["StartTime"]) == ("", "", "")
