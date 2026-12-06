@@ -91,9 +91,11 @@ def test_started_without_the_power_waits_for_it_with_no_next_step(monkeypatch):
 
 def test_the_power_saved_plans_the_heating_and_the_problem_goes(monkeypatch):
     server, step = started(monkeypatch)
+    assert step.waits_for_its_time() is False, "it waits for the power, not for its time"
     server.notes.clear()
     change(step, Heater_Watts=5346)
     assert step.target_start is not None and step.plan is not None
+    assert step.waits_for_its_time() is True
     assert "_brewstart_problem" not in step.props and not step.no_watts
     assert any(n.type == NotificationType.INFO and "07:00" in n.message for n in server.notes), server.notes
 

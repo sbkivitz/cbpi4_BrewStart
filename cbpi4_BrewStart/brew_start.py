@@ -430,6 +430,29 @@ class BrewStart(CBPiStep):
     #: CraftBeerPi reads it to know a BrewStart with its time cleared won't call that an error.
     HEATS_WITHOUT_A_TIME = True
 
+    #: From start() until on_start has worked out what this run does: waits_for_its_time answers None meanwhile.
+    _deciding = False
+
+    async def start(self):
+        # CraftBeerPi tells its step listeners the step has started before on_start runs.
+        self._deciding = True
+        await super().start()
+
+    def waits_for_its_time(self):
+        """Whether the step waits for a time still to come before it heats, so nobody need be there when it does:
+        True from its START, or a new time, until its heating starts. False once it heats, holds the water or has
+        handed over, while it waits for HEAT NOW or for settings it can start from, and when it isn't running. None
+        while START is still working out which. CraftBeerPi asks for the HLT pump to be checked only when this is True
+        (cbpi4 4.7.7.post112 on): a START that heats at once has the brewer there."""
+        if self._deciding:
+            return None
+        if self.running is not True or getattr(self, "heating", False) or getattr(self, "arrived", False):
+            return False
+        if getattr(self, "waits_for_heat_now", False) or getattr(self, "problem", None):
+            return False
+        start = getattr(self, "target_start", None)
+        return start is not None and start > brewing_now()
+
     async def NextStep(self, **kwargs):
         await self._hand_over()
 
@@ -581,8 +604,7 @@ class BrewStart(CBPiStep):
         eta = now + timedelta(minutes=self.plan.heat_minutes)
         if eta <= self.ready_at:
             # Due only because of the spare minutes: still on time.
-            return t("notify_ready_reached", self.language,
-                     ready=self._at(self.ready_at))
+            return t("notify_ready_on_time", self.language, ready=self._said_at(self.ready_at, now))
         return t("notify_ready_late", self.language, eta=self._said_at(eta, now),
                  ready=self._said_at(self.ready_at, now))
 
@@ -2257,6 +2279,13 @@ class BrewStart(CBPiStep):
             self.props[self.PLANNED_PROP] = ""
 
     async def on_start(self):
+        self._deciding = True
+        try:
+            await self._begin()
+        finally:
+            self._deciding = False
+
+    async def _begin(self):
         self.timer = None
         self._handover = None
         self.arrived = False

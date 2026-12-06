@@ -75,6 +75,8 @@ MESSAGES = {
             "at {assumed}, so heating starts early."
         ),
         "notify_ready_late": "Heating now. The water will be ready about {eta}, later than the {ready} you set.",
+        # A ready time the heating still makes, though it has to start now.
+        "notify_ready_on_time": "Heating now. The water will be ready by {ready}.",
         "notify_ready_reached": (
             "Time to heat - the water should be ready by {ready}."
         ),
@@ -314,6 +316,7 @@ MESSAGES = {
             "Wasser {assumed}; der Heizbeginn ist daher früher."
         ),
         "notify_ready_late": "Heizt jetzt. Das Wasser ist etwa um {eta} bereit, später als die eingestellten {ready}.",
+        "notify_ready_on_time": "Heizt jetzt. Das Wasser ist bis {ready} bereit.",
         "notify_ready_reached": (
             "Heizbeginn erreicht - das Wasser soll um {ready} fertig sein."
         ),

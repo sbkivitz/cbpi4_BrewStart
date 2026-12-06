@@ -262,6 +262,103 @@ def test_a_ready_time_too_soon_for_the_heating_heats_at_once(monkeypatch):
                                        r"you set\.$", late[0]), [n.message for n in server.notes]
 
 
+def on_time_but_close(monkeypatch, props=READY_BY, ready=READY, **settings):
+    """START with less time left before `ready` than the heating and its spare minutes, but more than the heating
+    alone: it heats now, and the water still makes it. (server, step)."""
+    Wall(NIGHT).install(monkeypatch)
+    _, planned = make(props=props)
+    asyncio.run(planned.on_start())
+    plan = planned.plan
+    assert plan.margin_minutes > 2
+    Wall(ready - timedelta(minutes=plan.heat_minutes + plan.margin_minutes / 2)).install(monkeypatch)
+    server = Server()
+    values = dict({"TEMP_UNIT": "F"}, **settings)
+    server.config.get = lambda key, default=None: values.get(key, default)
+    server, step = make(props=props, server=server)
+    asyncio.run(step.on_start())
+    step.running = True
+    return server, step
+
+
+def test_a_ready_time_the_heating_just_makes_says_so(monkeypatch):
+    server, step = on_time_but_close(monkeypatch)
+    assert server.kettle.auto("hlt") == (True, 152) and step.heating is True
+    assert [(n.message, n.type) for n in server.notes] == [("Heating now. The water will be ready by 07:00.",
+                                                            NotificationType.SUCCESS)]
+
+
+def test_a_ready_time_the_heating_just_makes_in_12_hour_with_its_day(monkeypatch):
+    server, step = on_time_but_close(monkeypatch, props=dict(READY_BY, StartTime="00:30"),
+                                     ready=REAL_DATETIME(2026, 10, 24, 0, 30), CLOCK_FORMAT="12-hour")
+    assert [n.message for n in server.notes] == ["Heating now. The water will be ready by 12:30 AM Sat."]
+
+
+def test_a_ready_time_the_heating_just_makes_in_german(monkeypatch):
+    server, step = on_time_but_close(monkeypatch, BREWSTART_LANGUAGE="Deutsch")
+    assert [n.message for n in server.notes] == ["Heizt jetzt. Das Wasser ist bis 07:00 bereit."]
+
+
+# ----------------------------------------------------------- whether it waits for its time
+
+def test_it_says_whether_it_waits_for_its_time(monkeypatch):
+    """CraftBeerPi asks for the HLT pump to be checked only while BrewStart waits for a time still to come."""
+    wall = Wall(NIGHT)
+    wall.install(monkeypatch)
+    server, step = make()
+    assert step.waits_for_its_time() is False, "not started"
+
+    async def go():
+        await step.start()
+        deciding = step.waits_for_its_time()
+        await settle(lambda: step.waits_for_its_time() is not None)
+        waits = step.waits_for_its_time()
+        wall.at = step.target_start + timedelta(seconds=1)
+        await settle(lambda: server.kettle.auto("hlt") == (True, 152))
+        heats = step.waits_for_its_time()
+        await step.stop()
+        return deciding, waits, heats, step.waits_for_its_time()
+
+    assert asyncio.run(go()) == (None, True, False, False)
+
+
+@pytest.mark.parametrize("props, at", [
+    (dict(READY_BY, Mode="", StartDate="", StartTime=""), NIGHT),
+    (dict(READY_BY, Mode="Today", StartTime="07:00"), NIGHT),
+    (READY_BY, REAL_DATETIME(2026, 10, 24, 6, 40)),
+    (dict(READY_BY, Timing="Start at", Mode="Today", StartTime="21:00"), NIGHT),
+], ids=["no time", "passed", "too soon", "start at passed"])
+def test_heating_as_it_starts_it_doesnt_wait(monkeypatch, props, at):
+    Wall(at).install(monkeypatch)
+    server, step = make(props=props)
+    asyncio.run(step.on_start())
+    step.running = True
+    assert step.heating is True and step.waits_for_its_time() is False
+
+
+def test_the_heating_just_making_it_doesnt_wait(monkeypatch):
+    assert on_time_but_close(monkeypatch)[1].waits_for_its_time() is False
+
+
+def test_heat_now_doesnt_wait(monkeypatch):
+    Wall(NIGHT).install(monkeypatch)
+    server, step = make()
+    asyncio.run(step.on_start())
+    step.running = True
+    assert step.waits_for_its_time() is True
+    asyncio.run(step.HeatNow())
+    assert step.heating is True and step.waits_for_its_time() is False
+
+
+def test_waiting_for_heat_now_long_after_its_time_doesnt_wait(monkeypatch):
+    wall = Wall(NIGHT)
+    wall.install(monkeypatch)
+    server, step = make()
+    asyncio.run(step.on_start())
+    wall.at = READY + timedelta(hours=2, minutes=30)
+    again = restart(step, server, wall)
+    assert again.waits_for_heat_now and again.waits_for_its_time() is False
+
+
 def test_it_heats_whatever_autonext_an_older_form_saved(monkeypatch):
     server, step, _ = heating(monkeypatch, props=dict(READY_BY, AutoNext="Yes"))
     assert server.kettle.auto("hlt") == (True, 152) and step.heating is True
@@ -604,7 +701,7 @@ def test_the_new_words_are_in_german_too():
            "notify_cannot_heat",
            "notify_start_time_changed", "notify_start_at_scheduled", "notify_start_at_reached", "summary_heating_now",
            "action_heat_now", "notify_heat_now", "notify_passed_heats_now", "notify_no_watts", "notify_ready_late",
-           "notify_too_late_heat_now")
+           "notify_too_late_heat_now", "notify_ready_on_time")
     for key in new:
         assert key in MESSAGES["en"] and key in MESSAGES["de"] and MESSAGES["de"][key] != MESSAGES["en"][key], key
     assert MESSAGES["en"]["notify_water_ready"].format(to="Mash Tun", target="130.7 \u00b0F") == (
